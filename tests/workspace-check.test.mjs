@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, readdir, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, realpath, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import test from "node:test";
@@ -38,7 +38,9 @@ test("workspace preview resolves paths from YAML, keeps copies distinct and requ
   assert.equal(result.status, "partial");
   assert.deepEqual(result.projects.map(p => p.id), ["edge", "parallel", "messages"]);
   assert.deepEqual(result.projects.map(p => p.applications), [["api"], ["main"], []]);
-  assert.equal(result.projects[0].root, resolve(dir, "edge"));
+  // Windows may shorten TEMP to an 8.3 alias, and macOS can symlink /var.
+  assert.equal(result.projects[0].root, await realpath(resolve(dir, "edge")));
+  assert.equal(result.projects[1].root, await realpath(resolve(dir, "copy")));
   assert.equal(result.projects[1].version, "1.0.0");
   assert.equal(result.projects[2].available, false);
   assert.deepEqual(result.issues.map(i => i.code), ["optional-missing"]);
