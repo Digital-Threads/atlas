@@ -225,6 +225,8 @@ program.command("mcp")
   });
 
 program.parseAsync(process.argv).catch((error: unknown) => {
-  console.error(`Atlas error: ${error instanceof Error ? error.message : String(error)}`);
+  const message = error instanceof Error ? error.message : String(error);
+  const diagnostic = error instanceof Error && process.argv.includes("--debug") ? error.stack : undefined;
+  console.error(`Atlas error: ${diagnostic ?? message}`);
   process.exitCode = 1;
 });

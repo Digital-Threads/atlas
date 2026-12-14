@@ -5,7 +5,20 @@ Atlas is a local architecture intelligence engine for NestJS projects, developed
 typed graph of the application, highlights architectural risks, and provides a
 browser viewer and MCP tools for exploring the result.
 
-![Atlas architecture explorer demo](https://raw.githubusercontent.com/Digital-Threads/atlas/main/docs/atlas-demo.gif)
+## Try it in a NestJS project
+
+From the project root, run these commands with Node.js 22.13 or newer.
+
+```bash
+npx --yes @dthreads/atlas@latest scan
+npx --yes @dthreads/atlas@latest open
+```
+
+Choose an HTTP request, select a step and inspect the source line. Open **Что затронет** to find callers and tests. The viewer uses Russian labels. Generated reports include source excerpts, so keep the `.atlas/` directory private.
+
+![Atlas request path with source evidence](https://raw.githubusercontent.com/Digital-Threads/atlas/75b62338f38dcd406c7d88ce6cbebcbf49f9e4e6/docs/roadmap/screenshots/request-1280.png)
+
+## What Atlas can show
 
 Atlas helps answer practical questions about an unfamiliar backend:
 
@@ -41,7 +54,7 @@ Viewer dependency notices ship with each export in `viewer/THIRD-PARTY.txt`.
 
 ## Installation
 
-Once the package is published to npm, install it globally:
+For repeated use, install the CLI globally.
 
 ```bash
 npm install --global @dthreads/atlas
@@ -50,13 +63,13 @@ npm install --global @dthreads/atlas
 You can also run Atlas without a global installation:
 
 ```bash
-npx @dthreads/atlas --help
+npx @dthreads/atlas@latest --help
 ```
 
 For local development from this repository:
 
 ```bash
-git clone https://github.com/Digital-Threads/atlas.git
+git clone --branch v0.5.0 https://github.com/Digital-Threads/atlas.git
 cd atlas
 npm install
 npm run build:cli

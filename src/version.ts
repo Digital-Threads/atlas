@@ -1,1 +1,1 @@
-export const ATLAS_VERSION = "0.4.1";
+export const ATLAS_VERSION = "0.5.0";

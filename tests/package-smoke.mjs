@@ -17,6 +17,8 @@ assert.deepEqual(assets.sort(),["flow.html","theme.css","theme.local.css"]);
 const {workspace,dir} = await messaging();
 const options = ["--workspace",workspace];
 const run = (...args)=>execFileSync(process.execPath,[entry,...args],{cwd:prefix,encoding:"utf8"});
+const installed=JSON.parse(await readFile(resolve(prefix,"node_modules/@dthreads/atlas/package.json"),"utf8"));
+assert.equal(run("--version").trim(),installed.version);
 run("scan",...options);
 const graph = JSON.parse(execFileSync(process.execPath,["--input-type=module","-e",
   'import {loadGraph} from "@dthreads/atlas";console.log(JSON.stringify(await loadGraph(process.argv[1],".atlas/workspaces/shop")));',dir
