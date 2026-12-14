@@ -1,0 +1,37 @@
+.risk-heading,.risk-heading>div,.risk-actions,.risk-card h3,.risk-links {display:flex; align-items:center; gap:10px}
+.risk-heading {width:100%; justify-content:space-between; min-height:var(--button-height)}
+.risk-heading h2 {margin:0; font-size:21px}
+.risk-links,.risk-actions,.risk-heading>div {flex-wrap:wrap}
+.risk-links {margin:12px 0; gap:0; border-top:1px solid var(--line)}
+.risk-links .btn {font-size:13px; padding:0 7px}
+.quality .data-filters .select[aria-label="Проект рисков"] {flex:1 0 100%}
+.quality .data-filters .switch {margin:0; width:100%}
+.quality .switch .btn {font-size:13px; padding:4px}
+.quality .data-list strong {display:block; margin-top:5px; font-size:14px}
+.quality .data-list .btn[data-id] {align-items:center; padding:12px}
+.quality .data-list .lib-type {font-size:11px; padding:2px 6px}
+.risk-card {max-width:780px; margin:auto}
+.risk-card h2 {font-size:clamp(21px,2vw,26px); line-height:1.25; margin:10px 0 4px; letter-spacing:-.02em}
+.risk-card code {color:var(--muted); font:13px var(--mono)}
+.risk-card section {padding:18px 20px; background:var(--surface); border:1px solid var(--line); border-radius:var(--card-radius); margin-top:16px}
+.lib .risk-card h3 {justify-content:flex-start; font-size:15px; margin:0 0 8px; color:var(--ink); letter-spacing:normal; text-transform:none}
+.risk-card h3 svg {color:var(--accent-text)}
+.risk-card p {margin:0; color:var(--body); line-height:1.55}
+.risk-card p + small {margin-top:8px}
+.risk-card .risk-target {width:100%; min-width:0; text-align:left; justify-content:space-between; background:var(--canvas); padding:12px 14px;
+  border:1px solid var(--line); margin-bottom:18px}
+.risk-card .risk-target:hover {border-color:var(--card-path); background:var(--active)}
+.risk-target strong {font:600 15px var(--mono)}
+.risk-target small {margin-top:4px}
+.risk-card .risk-source {padding:0; margin-top:6px; font:600 12px var(--mono); text-align:left}
+.risk-card .risk-advice {background:var(--active); border-color:var(--ring)}
+.risk-actions {margin:18px 0 12px}
+.risk-actions .btn {min-height:42px; padding:0 16px}
+.risk-note {max-width:780px; margin:10px auto 0}
+.risk-empty {padding:20px 12px; color:var(--muted)}
+@media(max-width:800px) {
+  .risk-card section {padding:14px; margin-top:12px}
+  .risk-card h2 {margin-top:6px}
+  .risk-actions .btn {flex:1; font-size:14px; padding:0 5px}
+  .risk-links .btn {min-height:44px}
+}

@@ -1,0 +1,43 @@
+import assert from "node:assert/strict";
+import { resolve } from "node:path";
+
+export async function checkFiles(page,base,width,out) {
+  const mobile=width<800;
+  const button=name=>page.getByRole("button",{name,exact:true});
+  await page.goto(base+"#tab=code");
+  await page.reload();
+  await button("Дерево файлов").click();
+  const tree=page.locator(".files");
+  const select=id=>tree.locator('.data-list [data-id="'+id+'"]').click();
+  await select("inventory::project:root");
+  await select("inventory::folder:src");
+  await select("inventory::file:src/users.service.ts");
+  const panel=page.locator(".file-info");
+  await panel.getByText("UsersService.create",{exact:false}).first().click();
+  await page.locator(".lib-code .highlight").waitFor();
+  await page.goBack();
+  await button("Вызовы 8").click();
+  await panel.getByText(/UsersController.create → UsersService.create/).waitFor();
+  await page.screenshot({path:resolve(out,"files-"+width+".png")});
+  assert.ok(await tree.locator(".data-detail").evaluate(n=>n.scrollWidth<=n.clientWidth+1));
+  await panel.getByText(/UsersController.create → UsersService.create/).click();
+  await page.locator(".lib-code .highlight").filter({hasText:"this.usersService.create"}).waitFor();
+  await page.goBack();
+  await button("Входы 8").click();
+  await panel.getByText("POST /api/users",{exact:false}).click();
+  await button("Открыть путь").waitFor();
+  await page.goBack();
+  await button("Импорты 6").click();
+  await panel.getByText(/users.service.spec.ts/).first().waitFor();
+  await page.reload();
+  await panel.getByText(/@nestjs\/common/).first().waitFor();
+  if(mobile) await button("К списку").click();
+  await page.getByLabel("Проект файлов").selectOption("");
+  await page.getByLabel("Поиск файлов").fill("orders.controller.ts");
+  assert.equal(await tree.locator(".data-list [data-id]").count(),2);
+  await select("returns::file:src/orders.controller.ts");
+  await page.locator(".files-head").getByText("returns/src/orders.controller.ts").waitFor();
+  await panel.getByText("OrdersController.create",{exact:false}).first().click();
+  await page.locator(".lib-id").filter({hasText:"returns::method:OrdersController.create"}).waitFor();
+  console.log("A33 directory, imports, callers, entries, history and project isolation",width);
+}

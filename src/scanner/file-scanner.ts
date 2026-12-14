@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { extname, relative, resolve } from "node:path";
+import { exclusions } from "./exclusions.js";
 import createIgnore from "ignore";
 import type { ScannedFile } from "../core/types.js";
 
@@ -13,7 +14,7 @@ const ignoredDirectories = new Set([
 ]);
 const supportedExtensions = new Set([
   ".ts", ".js", ".json", ".yml", ".yaml", ".prisma", ".sql", ".tf", ".hcl",
-  ".toml", ".sh", ".tpl",
+  ".toml", ".sh", ".tpl", ".proto",
 ]);
 const supportedNames = new Set(["dockerfile", "jenkinsfile"]);
 
@@ -25,15 +26,18 @@ export interface FileScanResult {
 }
 
 export interface FileScanOptions {
+  ignore?: string[];
   ignoredPaths?: string[];
   cachePath?: string;
   useCache?: boolean;
+  readOnly?: boolean;
   concurrency?: number;
 }
 
 interface FileManifestEntry {
   size: number;
   lastModified: string;
+  changedAtMs?: number;
   hash?: string;
 }
 
@@ -53,6 +57,7 @@ export async function scanFiles(projectRoot: string, options: FileScanOptions = 
   const root = resolve(projectRoot);
   const files: ScannedFile[] = [];
   const candidates: FileCandidate[] = [];
+  const excluded = exclusions(options.ignore);
   const ignoreRules = createIgnore();
   let ignored = 0;
   let hashed = 0;
@@ -77,7 +82,8 @@ export async function scanFiles(projectRoot: string, options: FileScanOptions = 
     for (const entry of entries) {
       const absolutePath = resolve(directory, entry.name);
       const projectPath = relative(root, absolutePath).replaceAll("\\", "/");
-      if (ignoreRules.ignores(entry.isDirectory() ? `${projectPath}/` : projectPath)) {
+      const match = entry.isDirectory() ? `${projectPath}/` : projectPath;
+      if (excluded(match) || ignoreRules.ignores(match)) {
         ignored += 1;
         continue;
       }
@@ -117,7 +123,8 @@ export async function scanFiles(projectRoot: string, options: FileScanOptions = 
       const lastModified = fileStat.mtime.toISOString();
       const previous = manifest?.files[candidate.path];
       let hash: string | undefined;
-      if (!candidate.isEnv && previous?.hash && previous.size === fileStat.size && previous.lastModified === lastModified) {
+      if (!candidate.isEnv && previous?.hash && previous.size === fileStat.size && previous.lastModified === lastModified &&
+          previous.changedAtMs === fileStat.ctimeMs) {
         hash = previous.hash;
         reused += 1;
       } else if (!candidate.isEnv) {
@@ -130,7 +137,7 @@ export async function scanFiles(projectRoot: string, options: FileScanOptions = 
         extension: candidate.extension,
         size: fileStat.size,
         hash,
-        lastModified,
+        lastModified, changedAtMs:fileStat.ctimeMs,
       } satisfies ScannedFile;
     } catch {
       ignored += 1;
@@ -139,7 +146,7 @@ export async function scanFiles(projectRoot: string, options: FileScanOptions = 
   });
   files.push(...results.filter((file): file is ScannedFile => Boolean(file)));
   files.sort((a, b) => a.path.localeCompare(b.path));
-  await writeManifest(options.cachePath, files);
+  if (!options.readOnly) await writeManifest(options.cachePath, files);
   return { files, ignored, hashed, reused };
 }
 
@@ -158,6 +165,7 @@ async function writeManifest(path: string | undefined, files: ScannedFile[]): Pr
   const entries = Object.fromEntries(files.map((file) => [file.path, {
     size: file.size,
     lastModified: file.lastModified,
+    changedAtMs: file.changedAtMs,
     ...(file.hash ? { hash: file.hash } : {}),
   }]));
   const manifest: FileManifest = { version: 1, files: entries };
@@ -177,4 +185,16 @@ async function mapConcurrent<T, R>(items: T[], concurrency: number, worker: (ite
     }
   }));
   return results;
+}
+
+export function fingerprintFiles(files: ScannedFile[], ignore: string[] = []): string {
+  const hash = createHash("sha256");
+  hash.update(JSON.stringify([...new Set(ignore)].sort()));
+  for (const file of files) {
+    hash.update(file.path);
+    hash.update("\0");
+    hash.update(file.hash ?? `${file.size}:${file.lastModified}`);
+    hash.update("\0");
+  }
+  return hash.digest("hex");
 }

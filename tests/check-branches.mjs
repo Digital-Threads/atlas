@@ -1,0 +1,77 @@
+import assert from "node:assert/strict";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { scanSource } from "./fixtures/scan-source.mjs";
+import { branching } from "./fixtures/branching.mjs";
+
+export async function checkBranches(browser,out) {
+  const {outputPath}=await scanSource(branching);
+  const base=pathToFileURL(resolve(outputPath,"viewer/flow.html")).href;
+  const page=await browser.newPage({offline:true,viewport:{width:1280,height:720},reducedMotion:"reduce"});
+  const button = name=>page.getByRole("button",{name,exact:true});
+  const errors=[];
+  page.setDefaultTimeout(6200);
+  page.on("pageerror",e=>errors.push(e.message));
+  page.on("console",e=>{if(e.type()==="error")errors.push(e.text());});
+  const go=async (route,step)=> {
+    await page.goto("about:blank");
+    await page.goto(base+"#route="+encodeURIComponent("route:GET:/work/"+route)+"&step="+step);
+    await page.locator('.steps [aria-current="step"]').waitFor();
+  };
+  try {
+    await go("submit",1);
+    await button("Пройти").click();
+    await button("Пауза").waitFor();
+    await button("Показать шаг 4").waitFor();
+    assert.ok(await button("Пройти").isDisabled());
+    assert.equal(await page.locator(".steps button").nth(2).getAttribute("aria-current"),"step");
+    await button("Показать шаг 4").click();
+    await page.locator(".line.current[data-line='14']").waitFor();
+    await page.locator(".branch-note").filter({hasText:"L13"}).waitFor();
+    await button("Показать шаг 5").click();
+    await page.getByText(/Условие истинно/).waitFor();
+    await button("Показать шаг 6").click();
+    await page.getByText(/Альтернативная ветка/).waitFor();
+    await page.locator(".line.current[data-line='18']").waitFor();
+    assert.equal(await page.locator(".steps button").count(),7);
+    await page.screenshot({path:resolve(out,"branches-1280.png")});
+    await button("Выбрать ветку на карте").click();
+    const dialog=page.getByRole("dialog",{name:"Выбор шага"});
+    await dialog.getByText("WorkerService.retry").click();
+    await page.locator(".line.current[data-line='16']").waitFor();
+    await page.locator(".react-flow__node.selected").getByText("WorkerService.retry").waitFor();
+    await page.reload();
+    await page.locator(".line.current[data-line='16']").waitFor();
+    await button("Выбрать ветку · 2").click();
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({state:"hidden"});
+    await go("parallel",2);
+    await page.getByText(/Параллельная группа/).waitFor();
+    await button("Показать шаг 4").click();
+    await button("Следующий шаг").click();
+    await page.getByText(/завершения всех операций Promise.all/).waitFor();
+    await go("parallel",2);
+    await button("Параллельные вызовы · 2").click();
+    await dialog.getByText("WorkerService.refresh").click();
+    await page.locator('.steps [aria-current="step"]').getByText("WorkerService.refresh").waitFor();
+    await page.locator(".line.current[data-line='25']").click();
+    await page.locator('.steps [aria-current="step"]').getByText("WorkerService.refresh").waitFor();
+    await go("loop",2);
+    await page.getByText(/Внутри цикла/).waitFor();
+    await go("caught",2);
+    await page.getByText(/может обработать блок catch/).waitFor();
+    await page.setViewportSize({width:360,height:800});
+    await go("submit",3);
+    await button("Карта").click();
+    await button("Выбрать ветку на карте").click();
+    await dialog.getByText("WorkerService.refresh").waitFor();
+    await page.screenshot({path:resolve(out,"choice-360.png")});
+    await dialog.getByText("WorkerService.refresh").click();
+    await page.locator(".line.current[data-line='18']").waitFor();
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),360);
+    await button("Шаги").click();
+    await page.locator('.steps [aria-current="step"]').getByText("WorkerService.refresh").waitFor();
+    assert.deepEqual(errors,[]);
+    console.log("Playback stops before alternatives, guard lines, join, loop and caught failure checked");
+  } finally {await page.close();}
+}

@@ -1,19 +1,38 @@
 import { createHash } from "node:crypto";
-import { readFile, writeFile } from "node:fs/promises";
+import { composeWorkspace, type WorkspaceOptions } from "./workspace/scan.js";
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, relative, resolve } from "node:path";
 import { NestAdapter } from "./adapters/nest-adapter.js";
+import { parseProto } from "./adapters/proto.js";
 import { ProjectAdapter } from "./adapters/project-adapter.js";
 import { enrichGraphDescriptions } from "./core/descriptions.js";
 import { GraphBuilder } from "./core/graph.js";
 import type { ArchitectureGraph, ArchitectureRisk, ScanMetadata, ScanOptions, ScanResult, ScannedFile } from "./core/types.js";
 import { detectStacks } from "./detector/stack-detector.js";
 import { generateReport } from "./output/report.js";
-import { getViewerFingerprint, refreshCachedViewer, writeOutputs } from "./output/writer.js";
+import { getViewerFingerprint, hasViewerFiles, writeOutputs } from "./output/writer.js";
+import { publish, withWriter } from "./output/publish.js";
 import { detectRisks } from "./risks/risk-detector.js";
-import { scanFiles } from "./scanner/file-scanner.js";
+import { fingerprintFiles, scanFiles } from "./scanner/file-scanner.js";
 import { mergeRuntimeEvidence, readRuntimeEvents } from "./runtime/merge.js";
 
 export * from "./core/types.js";
+export { querySearch } from "./core/search.js";
+export { queryInventory, type InventoryOptions } from "./core/inventory.js";
+export * from "./core/request-flow.js";
+export * from "./core/impact.js";
+export * from "./core/quality.js";
+export * from "./core/file-context.js";
+export * from "./core/delivery.js";
+export * from "./core/infrastructure.js";
+export * from "./core/data-history.js";
+export * from "./core/navigation.js";
+export {indexDatabase, tableAccess, type TableInfo, type TableLink, type TableAccess} from "./core/database.js";
+export { checkWorkspace, type WorkspaceCheck } from "./workspace/check.js";
+export { memberId, workspaceOutput, type WorkspaceOptions } from "./workspace/scan.js";
+export function scanWorkspace(options: WorkspaceOptions) {
+  return composeWorkspace(options, scanProject, ANALYSIS_CACHE_VERSION);
+}
 export { enrichGraphDescriptions } from "./core/descriptions.js";
 export { GraphBuilder, GraphQuery } from "./core/graph.js";
 export { detectRisks } from "./risks/risk-detector.js";
@@ -26,24 +45,31 @@ export { createNestRuntimeInterceptor, RuntimeTracer } from "./runtime/tracer.js
 export type { RuntimeTracerOptions } from "./runtime/tracer.js";
 export type { FileScanOptions, FileScanResult } from "./scanner/file-scanner.js";
 
-const ANALYSIS_CACHE_VERSION = 3;
+const ANALYSIS_CACHE_VERSION = 29;
 
 export async function scanProject(options: ScanOptions): Promise<ScanResult> {
+  if (!(await stat(options.projectPath)).isDirectory()) throw new Error("Expected a project directory");
+  const output = resolve(options.projectPath,options.outputPath ?? ".atlas");
+  return withWriter(output,()=>scanMember(options));
+}
+
+async function scanMember(options: ScanOptions): Promise<ScanResult> {
   const started = Date.now();
   const scanStartedAt = new Date(started).toISOString();
   const projectRoot = resolve(options.projectPath);
-  const packageJson = await readJson(resolve(projectRoot, "package.json"));
-  const projectName = String(packageJson?.name ?? basename(projectRoot));
   const outputPath = resolve(projectRoot, options.outputPath ?? ".atlas");
   const relativeOutput = relative(projectRoot, outputPath).replaceAll("\\", "/");
   const ignoredPaths = relativeOutput && relativeOutput !== "." && !relativeOutput.startsWith("../") ? [relativeOutput] : [];
   options.onProgress?.({ stage: "scan_files", message: "Scanning files..." });
   const fileScan = await scanFiles(projectRoot, {
-    ignoredPaths,
+    ignoredPaths, ignore: options.ignore,
     cachePath: resolve(outputPath, "cache", "files.json"),
     useCache: options.incremental !== false,
   });
-  const inputFingerprint = fingerprintFiles(fileScan.files);
+  const packageFile = fileScan.files.find(f => f.path === "package.json");
+  const packageJson = packageFile && await readJson(packageFile.absolutePath);
+  const projectName = String(packageJson?.name ?? basename(projectRoot));
+  const inputFingerprint = fingerprintFiles(fileScan.files, options.ignore);
   const viewerFingerprint = await getViewerFingerprint();
   options.onProgress?.({
     stage: "scan_files",
@@ -51,7 +77,7 @@ export async function scanProject(options: ScanOptions): Promise<ScanResult> {
   });
   if (options.incremental !== false) {
     const cached = await loadCachedAnalysis(outputPath, inputFingerprint);
-    if (cached) {
+    if (cached && cached.metadata.projectRoot === projectRoot && cached.graph.project.root === projectRoot) {
       const finished = Date.now();
       const metadata: ScanMetadata = {
         ...cached.metadata,
@@ -68,11 +94,11 @@ export async function scanProject(options: ScanOptions): Promise<ScanResult> {
         viewerFingerprint,
       };
       options.onProgress?.({ stage: "parse_architecture", message: "No source changes. Reusing the cached architecture graph." });
-      if (cached.metadata.viewerFingerprint !== viewerFingerprint) {
+      if (cached.metadata.viewerFingerprint !== viewerFingerprint || !await hasViewerFiles(outputPath)) {
         options.onProgress?.({ stage: "write_outputs", message: "Refreshing viewer assets..." });
-        await refreshCachedViewer(outputPath, cached.graph, metadata, cached.risks);
+        await writeOutputs(outputPath, cached.graph, metadata, cached.risks);
       } else {
-        await writeFile(resolve(outputPath, "metadata.json"), `${JSON.stringify(metadata, null, 2)}\n`);
+        await publish(outputPath,stage => writeFile(resolve(stage, "metadata.json"), JSON.stringify(metadata, null, 2) + "\n"));
       }
       return { graph: cached.graph, metadata, risks: cached.risks, outputPath };
     }
@@ -100,6 +126,9 @@ export async function scanProject(options: ScanOptions): Promise<ScanResult> {
     }
   }
   addFileHierarchy(builder, projectRoot, fileScan.files.map((file) => file.path));
+  for (const file of fileScan.files) {
+    if (file.extension === ".proto") parseProto(builder, file.path, await readFile(file.absolutePath, "utf8"));
+  }
 
   const contentReads = new Map<string, Promise<string>>();
   const readScannedFile = (file: ScannedFile) => {
@@ -141,10 +170,15 @@ export async function scanProject(options: ScanOptions): Promise<ScanResult> {
   options.onProgress?.({ stage: "detect_risks", message: "Detecting architecture risks..." });
   const risks = detectRisks(graph);
   for (const item of risks) {
-    builder.addNode({ id: item.id, type: "risk", label: item.title, name: item.title, file: item.file, source: "static_analysis", confidence: 1, metadata: { severity: item.severity, riskType: item.type, description: item.description, recommendation: item.recommendation } });
+    builder.addNode({ id: item.id, type: "risk", label: item.title, name: item.title, file: item.file, source: "static_analysis", confidence: 1, metadata: { ...item.metadata, severity: item.severity, riskType: item.type, description: item.description, recommendation: item.recommendation } });
   }
   for (const item of risks) if (item.nodeId && builder.hasNode(item.nodeId)) builder.addEdge({ from: item.id, to: item.nodeId, type: "references", source: "static_analysis", confidence: 1 });
   graph = enrichGraphDescriptions(builder.toGraph(project));
+  if (options.debug) {
+    for (const edge of graph.unresolvedEdges ?? []) {
+      console.error("[debug] Unresolved edge", edge.from, edge.type, edge.to, "missing", edge.missing.join(", "));
+    }
+  }
 
   const finished = Date.now();
   const metadata: ScanMetadata = {
@@ -175,12 +209,16 @@ export async function loadGraph(projectPath: string, outputPath = ".atlas"): Pro
 
 export async function regenerateReport(projectPath: string, outputPath = ".atlas"): Promise<string> {
   const output = resolve(projectPath, outputPath);
+  return withWriter(output,()=>writeReport(output));
+}
+
+async function writeReport(output:string) {
   const [graph, risks] = await Promise.all([
     readFile(resolve(output, "graph.json"), "utf8").then((value) => JSON.parse(value) as ArchitectureGraph),
     readFile(resolve(output, "risks.json"), "utf8").then((value) => JSON.parse(value) as ArchitectureRisk[]),
   ]);
   const report = generateReport(graph, risks);
-  await writeFile(resolve(output, "report.md"), report);
+  await publish(output, stage=>writeFile(resolve(stage, "report.md"), report));
   return resolve(output, "report.md");
 }
 
@@ -192,6 +230,10 @@ export async function mergeRuntimeTrace(
   const projectRoot = resolve(projectPath);
   const output = resolve(projectRoot, outputPath);
   const trace = resolve(projectRoot, inputPath ?? `${outputPath}/runtime.jsonl`);
+  return withWriter(output,()=>mergeBatch(output,trace));
+}
+
+async function mergeBatch(output:string, trace:string):Promise<ScanResult> {
   const [graph, metadata, risks, events] = await Promise.all([
     readFile(resolve(output, "graph.json"), "utf8").then((value) => JSON.parse(value) as ArchitectureGraph),
     readFile(resolve(output, "metadata.json"), "utf8").then((value) => JSON.parse(value) as ScanMetadata),
@@ -201,12 +243,29 @@ export async function mergeRuntimeTrace(
   const runtimeFingerprint = fingerprintRuntimeEvents(events);
   if (!events.length) throw new Error(`No runtime observations found in ${trace}`);
   if (metadata.runtimeFingerprint === runtimeFingerprint) return { graph, metadata, risks, outputPath: output };
-  const mergedGraph = mergeRuntimeEvidence(graph, events);
+  // A JSONL file is a complete batch. Replacing it must also remove old observations.
+  const cache = resolve(output, "cache");
+  const staticPath = resolve(cache, "graph.static.json");
+  const raw = metadata.runtimeFingerprint ? await readFile(staticPath, "utf8") : JSON.stringify(graph);
+  const staticFingerprint = createHash("sha256").update(raw).digest("hex");
+  if (metadata.runtimeFingerprint && staticFingerprint !== metadata.staticFingerprint) {
+    throw new Error("Invalid static graph. Run atlas scan --no-cache before importing observations.");
+  }
+  const original = metadata.runtimeFingerprint ? JSON.parse(raw) as ArchitectureGraph : graph;
+  if (original.version !== metadata.version || original.workspace?.revision !== graph.workspace?.revision ||
+      (graph.workspace && graph.workspace.revision !== metadata.inputFingerprint)) {
+    throw new Error("Incompatible runtime snapshot. Run atlas scan first.");
+  }
+  const mergedGraph = mergeRuntimeEvidence(original, events);
+  if (!metadata.runtimeFingerprint) {
+    await mkdir(cache, {recursive:true});
+    await writeFile(staticPath, raw);
+  }
   const mergedMetadata: ScanMetadata = {
     ...metadata,
     runtimeEvents: events.reduce((total, event) => total + Math.max(1, event.count ?? 1), 0),
     runtimeMergedAt: new Date().toISOString(),
-    runtimeFingerprint,
+    runtimeFingerprint, staticFingerprint,
   };
   await writeOutputs(output, mergedGraph, mergedMetadata, risks);
   return { graph: mergedGraph, metadata: mergedMetadata, risks, outputPath: output };
@@ -242,17 +301,6 @@ async function readJson(path: string): Promise<Record<string, unknown> | null> {
   try { return JSON.parse(await readFile(path, "utf8")); } catch { return null; }
 }
 
-function fingerprintFiles(files: ScannedFile[]): string {
-  const hash = createHash("sha256");
-  for (const file of files) {
-    hash.update(file.path);
-    hash.update("\0");
-    hash.update(file.hash ?? `${file.size}:${file.lastModified}`);
-    hash.update("\0");
-  }
-  return hash.digest("hex");
-}
-
 function fingerprintRuntimeEvents(events: import("./core/types.js").RuntimeTraceEvent[]): string {
   return createHash("sha256").update(JSON.stringify(events)).digest("hex");
 }
@@ -267,7 +315,7 @@ async function loadCachedAnalysis(
       readFile(resolve(outputPath, "metadata.json"), "utf8").then((value) => JSON.parse(value) as ScanMetadata),
       readFile(resolve(outputPath, "risks.json"), "utf8").then((value) => JSON.parse(value) as ArchitectureRisk[]),
     ]);
-    if (metadata.analysisCacheVersion !== ANALYSIS_CACHE_VERSION || metadata.inputFingerprint !== inputFingerprint) return null;
+    if (graph.formatVersion !== 1 || graph.version !== metadata.version || metadata.analysisCacheVersion !== ANALYSIS_CACHE_VERSION || metadata.inputFingerprint !== inputFingerprint) return null;
     if (!Array.isArray(graph.nodes) || !Array.isArray(graph.edges) || !Array.isArray(risks)) return null;
     return { graph, metadata, risks };
   } catch {

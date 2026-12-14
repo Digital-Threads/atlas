@@ -1,3 +1,10 @@
+import { testLinks } from "./test-links.js";
+import { addSchedules, scheduleValue } from "./schedules.js";
+import { controlFlow } from "./control-flow.js";
+import { graphqlOperations, httpOperations, strings } from "./nest-operations.js";
+import { graphqlBody } from "./graphql-client.js";
+import { grpcCalls, httpDestination, responseReads } from "./remote-calls.js";
+import { discoverApplications, isTestSource, moduleScopes, type NestApplication } from "./nest-applications.js";
 import { basename, relative, resolve } from "node:path";
 import {
   Node,
@@ -8,16 +15,13 @@ import {
   type Decorator,
   type FunctionDeclaration,
   type MethodDeclaration,
+  type ParameterDeclaration,
   type PropertyDeclaration,
   type SourceFile,
 } from "ts-morph";
 import type { GraphEdge, GraphNode, GraphNodeType } from "../core/types.js";
 import type { AdapterContext, AdapterDetectionResult, AdapterResult, ArchitectureAdapter } from "./adapter.js";
 
-const httpDecorators: Record<string, string> = {
-  Get: "GET", Post: "POST", Put: "PUT", Patch: "PATCH", Delete: "DELETE",
-  All: "ALL", Head: "HEAD", Options: "OPTIONS",
-};
 const readMethods = new Set(["findUnique", "findFirst", "findMany", "count", "aggregate"]);
 const writeMethods = new Set([
   "create", "createMany", "update", "updateMany", "upsert", "delete", "deleteMany",
@@ -56,8 +60,10 @@ interface ClassRegistry {
   byDeclaration: Map<ClassDeclaration, ClassInfo>;
   byName: Map<string, ClassInfo[]>;
   sourceFiles: Map<string, SourceFile>;
+  fileNames: Map<SourceFile, string>;
   drizzleTables: Map<string, DrizzleTableInfo>;
   providerBindings: Map<string, ProviderBinding[]>;
+  scopes: ReturnType<typeof moduleScopes>;
   size: number;
 }
 
@@ -104,12 +110,14 @@ export class NestAdapter implements ArchitectureAdapter {
       skipLoadingLibFiles: true,
       compilerOptions: { allowJs: true, experimentalDecorators: true, skipLibCheck: true },
     });
-    project.addSourceFilesAtPaths(tsFiles.map((file) => file.absolutePath));
+    // Input paths are files, not globs (e.g. routes/[id].ts).
+    for (const file of tsFiles) project.addSourceFileAtPath(file.absolutePath);
     const sourceFiles = project.getSourceFiles();
     const candidates: Array<{ name: string; type: GraphNodeType; file: string; declaration: ClassDeclaration }> = [];
 
     for (const sourceFile of sourceFiles) {
       const file = relativePath(context.projectRoot, sourceFile.getFilePath());
+      if (isTestSource(file)) continue;
       for (const declaration of sourceFile.getClasses()) {
         const name = declaration.getName();
         if (!name) continue;
@@ -124,9 +132,11 @@ export class NestAdapter implements ArchitectureAdapter {
     const classes: ClassRegistry = {
       byDeclaration: new Map(),
       byName: new Map(),
+      fileNames: new Map(sourceFiles.map(source => [source, relativePath(context.projectRoot, source.getFilePath())])),
       sourceFiles: new Map(sourceFiles.map((sourceFile) => [relativePath(context.projectRoot, sourceFile.getFilePath()), sourceFile])),
       drizzleTables: new Map(),
       providerBindings: new Map(),
+      scopes: moduleScopes([], []),
       size: candidates.length,
     };
     for (const candidate of candidates) {
@@ -143,21 +153,32 @@ export class NestAdapter implements ArchitectureAdapter {
     }
 
     await parsePrisma(context, addNode, addEdge);
-    classes.drizzleTables = parseDrizzleSchemas(sourceFiles, context.projectRoot, addNode, addEdge);
+    classes.drizzleTables = parseDrizzleSchemas(sourceFiles.filter(file =>
+      !isTestSource(relativePath(context.projectRoot, file.getFilePath()))), context.projectRoot, addNode, addEdge);
     classes.providerBindings = collectProviderBindings(classes);
 
-    const globalPrefix = findGlobalPrefix(sourceFiles);
+    for (const info of classes.byDeclaration.values()) {
+      if (info.type === "module") parseModule(info, classes, addNode, addEdge);
+    }
+    const applications = discoverApplications(classes.sourceFiles, (name, file) => {
+      const root = resolveClass(name, classes, file);
+      return root?.type === "module" ? root.id : undefined;
+    });
+    classes.scopes = moduleScopes(applications, edges);
     for (const sourceFile of sourceFiles) {
       const file = relativePath(context.projectRoot, sourceFile.getFilePath());
-      parseImports(sourceFile, context.projectRoot, addNode, addEdge);
+      parseImports(sourceFile, context.projectRoot, classes.sourceFiles, addNode, addEdge);
+      if (isTestSource(file)) {
+        parseTest(sourceFile, file, classes, addNode, addEdge);
+        continue;
+      }
       parseFunctions(sourceFile, file, addNode, addEdge);
       parseBootstrapGlobals(sourceFile, file, classes, addNode, addEdge);
       for (const declaration of sourceFile.getClasses()) {
         const info = classes.byDeclaration.get(declaration);
         if (!info) continue;
-        parseClass(info, classes, addNode, addEdge, globalPrefix);
+        parseClass(info, classes, addNode, addEdge);
       }
-      if (isTestFile(file)) parseTest(sourceFile, file, classes, addNode, addEdge);
     }
 
     await Promise.all([
@@ -178,6 +199,7 @@ function classifyClass(declaration: ClassDeclaration, file: string): GraphNodeTy
   if (decorators.has("Processor")) return "processor";
   if (["CommandHandler", "QueryHandler", "EventsHandler"].some((name) => decorators.has(name))) return "provider";
   if (decorators.has("Controller")) return "controller";
+  if (decorators.has("Resolver")) return "provider";
   if (decorators.has("Entity")) return "entity";
   if (decorators.has("Table")) return "entity";
   if (/use-?case$/i.test(name) || normalizedFile.includes("/use-cases/")) return "use_case";
@@ -197,6 +219,7 @@ function classifyClass(declaration: ClassDeclaration, file: string): GraphNodeTy
     if (name.endsWith("Repository") || file.includes(".repository.")) return "repository";
     return "provider";
   }
+  if (declaration.getMethods().some(m=>m.getDecorators().some(d=>["Cron","Interval","Timeout"].includes(d.getName())))) return "provider";
   return null;
 }
 
@@ -216,8 +239,9 @@ function classNode(info: ClassInfo): GraphNode {
     metadata: {
       decorators: info.declaration.getDecorators().map((item) => item.getName()),
       methods,
+      ...(info.type === "service" ? { injectedParameters: [...info.constructorTypes.keys()] } : {}),
       ...(info.type === "dto" ? { fields: dtoFields(info.declaration) } : {}),
-      sourcePreview: trimSource(info.declaration.getText()),
+      sourcePreview: sourcePreview(info.declaration),
     },
   };
 }
@@ -227,9 +251,7 @@ function parseClass(
   classes: ClassRegistry,
   addNode: (node: GraphNode) => void,
   addEdge: EdgeAdder,
-  globalPrefix: string,
 ) {
-  parseModule(info, classes, addNode, addEdge);
   parseHexagonalRelations(info, classes, addEdge);
   parseTypeOrm(info, classes, addNode, addEdge);
   parseSequelize(info, classes, addNode, addEdge);
@@ -245,12 +267,14 @@ function parseClass(
     }
     const injectionToken = info.injectionTokens.get(parameter);
     if (injectionToken) {
-      const providerId = addProviderToken(injectionToken, info.file, addNode);
+      const bindings = localBindings(info, injectionToken, classes);
+      const providerId = addProviderToken(injectionToken, info.file, addNode,
+        tokenId(injectionToken, classes, bindings.length === 1 ? bindings[0].moduleId : info.id));
       addEdge(info.id, providerId, "injects", {
         via: "Inject", parameter, token: injectionToken,
         evidence: nodeEvidence(info.declaration, info.file, "nestjs.inject-token", `@Inject(${injectionToken})`),
       });
-      for (const binding of classes.providerBindings.get(injectionToken) ?? []) {
+      for (const binding of bindings) {
         if (!binding.implementation) continue;
         const implementation = ensureClass(binding.implementation, classes, binding.file, addNode);
         addEdge(providerId, implementation.id, "references", {
@@ -268,15 +292,30 @@ function parseClass(
       const brokerId = addMessageBroker(transport, addNode);
       addEdge(info.id, brokerId, "uses", { via: "constructor", parameter, clientType: typeName, transport, evidence: nodeEvidence(info.declaration, info.file, "messaging.client-injection") });
     }
+    if (injectionToken === typeName) continue;
     const target = ensureClass(typeName, classes, info.file, addNode);
     addEdge(info.id, target.id, "injects", { via: "constructor", parameter, token: injectionToken, repositoryEntity: info.repositoryEntities.get(parameter), evidence: nodeEvidence(info.declaration, info.file, "nestjs.constructor-injection") });
   }
 
   for (const method of info.declaration.getMethods()) {
     const methodId = classMethodId(info, method.getName());
-    addNode(methodNode(info, method));
+    const member = methodNode(info, method);
+    const grpc = method.getDecorator("GrpcMethod");
+    const args = grpc?.getArguments();
+    const services = args && strings(args[0], classes.fileNames);
+    const operations = args && strings(args[1], classes.fileNames);
+    const apps = classes.scopes.applications.get(info.id)?.map(a => a.name);
+    if (apps || grpc) addNode({ ...member, metadata: { ...member.metadata, apps,
+      ...(services?.length === 1 && operations?.length === 1 ? {
+        grpc: { service: services[0], rpc: operations[0], line: grpc!.getStartLineNumber() }
+      } : {}) } });
+    else addNode(member);
     addEdge(info.id, methodId, "has_method");
-    parseRoute(info, method, methodId, globalPrefix, addNode, addEdge);
+    const scopes = classes.scopes.applications.get(info.id);
+    for (const app of scopes ?? [undefined]) {
+      parseRoute(info, method, methodId, app, classes, addNode, addEdge);
+    }
+    addSchedules(method,methodId,info.file,classes.fileNames,addNode,addEdge);
     parseAsyncConsumer(info, method, methodId, addNode, addEdge);
     parseCqrsCalls(info, method, methodId, addNode, addEdge);
     parseMethodRelations(info, method, methodId, classes, addNode, addEdge);
@@ -328,7 +367,7 @@ function parseModule(info: ClassInfo, classes: ClassRegistry, addNode: NodeAdder
         const provide = element.getProperty("provide");
         if (!provide || !Node.isPropertyAssignment(provide)) continue;
         const token = expressionValue(provide.getInitializer()) || "provider";
-        const providerId = `provider:${token}`;
+        const providerId = tokenId(token, classes, info.id);
         const strategy = (["useClass", "useExisting", "useFactory", "useValue"] as const)
           .find((key) => Boolean(element.getProperty(key))) ?? "useValue";
         addNode({ id: providerId, type: "provider", label: token, name: token, file: info.file, framework: "nestjs", source: "config", confidence: 1, metadata: {
@@ -352,7 +391,7 @@ function parseModule(info: ClassInfo, classes: ClassRegistry, addNode: NodeAdder
             for (const dependency of initializer.getElements()) {
               const dependencyToken = expressionValue(dependency);
               if (!dependencyToken) continue;
-              const dependencyId = addProviderToken(dependencyToken, info.file, addNode);
+              const dependencyId = addProviderToken(dependencyToken, info.file, addNode, tokenId(dependencyToken, classes, info.id));
               addEdge(providerId, dependencyId, "injects", {
                 via: "factory_inject", token: dependencyToken,
                 evidence: nodeEvidence(dependency, info.file, "nestjs.factory-dependency"),
@@ -413,22 +452,31 @@ function collectProviderBindings(classes: ClassRegistry): Map<string, ProviderBi
   return bindings;
 }
 
-function parseRoute(info: ClassInfo, method: MethodDeclaration, methodId: string, globalPrefix: string, addNode: NodeAdder, addEdge: EdgeAdder) {
+function parseRoute(info: ClassInfo, method: MethodDeclaration, methodId: string, app: NestApplication | undefined, classes: ClassRegistry, addNode: NodeAdder, addEdge: EdgeAdder) {
+  const qualifier = classes.scopes.multiple && app ? "@" + encodeURIComponent(app.id) : "";
+  if (info.declaration.getDecorator("Resolver")) {
+    for (const { operation, name, decorator } of graphqlOperations(method, classes.fileNames)) {
+      const id = "graphql_operation:" + operation + ":" + name + qualifier;
+      addNode({ id, type: "graphql_operation", name, label: operation + " " + name,
+        file: info.file, framework: "graphql", language: "typescript", confidence: 1, source: "ast",
+        sourceLocation: location(info.file, decorator), metadata: { operation, field: name, app, resolver: info.name } });
+      addEdge(id, methodId, "handles", { evidence: nodeEvidence(decorator, info.file, "graphql.resolver") });
+    }
+  }
   if (info.type !== "controller") return;
-  const controllerPath = decoratorString(info.declaration.getDecorator("Controller"));
-  for (const decorator of method.getDecorators()) {
-    const httpMethod = httpDecorators[decorator.getName()];
-    if (!httpMethod) continue;
-    const methodPath = decoratorString(decorator);
-    const path = joinRoute(globalPrefix, controllerPath, methodPath);
-    const routeId = `route:${httpMethod}:${path}`;
-    addNode({
-      id: routeId, type: "route", label: `${httpMethod} ${path}`, name: `${httpMethod} ${path}`,
-      file: info.file, framework: "nestjs", language: "typescript", confidence: 1, source: "ast",
+  for (const operation of httpOperations(method, classes.fileNames, app?.prefix ?? "")) {
+    const { decorator, path, verb, versions, hosts, unknownConstraint, contractSource, isContract } = operation;
+    const scope = versions.length || hosts.length || unknownConstraint
+      ? "?" + encodeURIComponent(JSON.stringify([versions, hosts, unknownConstraint ? methodId : ""])) : "";
+    const id = (path ? "route:" + verb + ":" + path + scope : "unresolved_operation:" + methodId) + qualifier;
+    const label = path ? verb + " " + path : (verb ?? "HTTP") + " " + info.name + "." + method.getName();
+    addNode({ id, label, name: label, type: path ? "route" : "unresolved_operation",
+      file: info.file, framework: isContract ? "ts-rest" : "nestjs", language: "typescript", confidence: 1, source: "ast",
       sourceLocation: location(info.file, method),
-      metadata: { method: httpMethod, httpMethod, path, controller: info.name, handler: method.getName() },
+      metadata: { method: verb, httpMethod: verb, path, controller: info.name, handler: method.getName(), app,
+        versions, hosts, unknownConstraint, contractSource, contractRef: operation.contractRef, addressUnknown: !path },
     });
-    addEdge(routeId, methodId, "handles");
+    addEdge(id, methodId, "handles", { evidence: nodeEvidence(decorator, info.file, isContract ? "ts-rest.handler" : "nestjs.route") });
   }
 }
 
@@ -441,8 +489,28 @@ function parseMethodRelations(
   addEdge: EdgeAdder,
 ) {
   const dataRelations = new Set<string>();
+  // Preserve repeated calls without changing the identity/count of graph relations.
+  const sites = new Map<string, ReturnType<typeof callSite>[]>();
+  const callbacks = new Map<Node, string>();
+  function link(node: Node, to: string, type: GraphEdge["type"], metadata: Record<string, unknown>, inferred = false) {
+    const callback = callbacks.size && node.getAncestors().find(parent => callbacks.has(parent));
+    const origin = callback ? callbacks.get(callback)! : methodId;
+    const key = [origin, type, to, metadata.relationshipKey].join("|");
+    const site = { ...callSite(node, method, info.file),
+      ...(metadata.client==="gRPC" && Node.isCallExpression(node) ? {responseReads:responseReads(node)} : {}) };
+    if (site.stopped) return;
+    if (callback) site.context = site.context.slice(0, site.context.indexOf("callback"));
+    const previous = sites.get(key);
+    if (previous) {
+      previous.push(site);
+      return;
+    }
+    const callSites = [site];
+    sites.set(key, callSites);
+    addEdge(origin, to, type, { ...metadata, callSites }, inferred ? "heuristic" : "ast", inferred ? 0.7 : 1);
+  }
   for (const parameter of method.getParameters()) {
-    const typeName = simpleType(parameter.getTypeNode()?.getText() ?? parameter.getType().getText());
+    const typeName = simpleType(valueTypeText(parameter));
     const target = resolveClass(typeName, classes, info.file);
     if (target?.type === "dto") {
       addEdge(methodId, target.id, "uses", { parameter: parameter.getName() });
@@ -459,9 +527,61 @@ function parseMethodRelations(
     if (target) addEdge(methodId, target.id, "returns");
   }
 
-  for (const call of method.getDescendantsOfKind(SyntaxKind.CallExpression)) {
+  const remotes = grpcCalls(method, info.injectionTokens, classes.fileNames);
+  for (const call of method.getBody()?.getDescendantsOfKind(SyntaxKind.CallExpression) ?? []) {
     const expression = call.getExpression().getText();
-    if (parseAsyncProducerCall(info, call, methodId, addNode, addEdge)) continue;
+    const remote = remotes.get(call);
+    if (remote) {
+      const label = remote.service + "." + remote.rpc;
+      const id = "external_api:grpc:" + remote.client + ":" + label;
+      addNode({ id, type: "external_api", label, name: label, framework: "grpc", source: "ast", confidence: 1 });
+      link(call, id, "connects_to", { client: "gRPC", destination: { ...remote, protocol: "grpc" } });
+      continue;
+    }
+    if (expression.endsWith(".getService") && remotes.size) continue;
+    const queue = expression.match(/^this\.([\w$]+)\.(process|add|addBulk)$/);
+    if (queue && (info.queueTokens.has(queue[1]) || info.constructorTypes.get(queue[1]) === "Queue")) {
+      const [, property, operation] = queue;
+      const token = info.queueTokens.get(property);
+      const queueId = addQueueNode(token || info.id + "." + property, info.file, addNode);
+      const args = call.getArguments();
+      const job = args[0] && Node.isStringLiteral(args[0]) ? args[0].getLiteralText() : undefined;
+      const evidence = nodeEvidence(call, info.file, "bull." + operation);
+      const injection = info.declaration.getConstructors().flatMap(c=>c.getParameters())
+        .find(p=>p.getName()===property)?.getDecorator("InjectQueue")?.getArguments()[0];
+      const details = { transport: "bull", job, operation, evidence, inferredQueue: !token, relationshipKey: job,
+        literalQueue: !!injection && Node.isStringLiteral(injection) && injection.getLiteralText()===token };
+      if (operation === "process") {
+        const callback = args.at(-1);
+        if (callback && (Node.isArrowFunction(callback) || Node.isFunctionExpression(callback))) {
+          const id = methodId + "#processor@" + callback.getStart();
+          callbacks.set(callback, id);
+          addNode({ id, type: "method", label: "process · " + (job ?? property), file: info.file, framework: "bull",
+            source: "ast", sourceLocation: location(info.file, callback), metadata: { sourcePreview: sourcePreview(callback), deferred: true } });
+          addEdge(queueId, id, "delivers_to", { ...details, conditional: callSite(call, method, info.file).context.includes("conditional") });
+          addEdge(methodId, id, "declares", details);
+        }
+      } else {
+        link(call, queueId, "enqueues", details, !token);
+        const options = args[2] ?? (!job ? args[1] : undefined);
+        const repeat = options && Node.isObjectLiteralExpression(options) && options.getProperty("repeat");
+        const object = repeat && Node.isPropertyAssignment(repeat) && repeat.getInitializer();
+        if (object && Node.isObjectLiteralExpression(object)) {
+          const field = object.getProperty("cron") ?? object.getProperty("pattern") ?? object.getProperty("every");
+          const expression = field && Node.isPropertyAssignment(field) ? scheduleValue(field.getInitializer(),classes.fileNames) : undefined;
+          const zone = object.getProperty("tz");
+          const timeZone = zone && Node.isPropertyAssignment(zone) ? scheduleValue(zone.getInitializer(),classes.fileNames) : undefined;
+          const conditional = callSite(call,method,info.file).context.includes("conditional");
+          const id = "scheduled_job:bull:" + queueId + ":" + (job ?? call.getStart());
+          addNode({ id, type: "scheduled_job", label: job ?? property, file: info.file, framework: "bull", source: "ast",
+            sourceLocation: location(info.file, call), metadata: { expression, timeZone, conditional, every:!!field && Node.isPropertyAssignment(field) && field.getName()==="every", kind: "repeatable_job", job } });
+          addEdge(id, queueId, "schedules", details);
+          addEdge("file:" + info.file, id, "declares");
+        }
+      }
+      continue;
+    }
+    if (parseAsyncProducerCall(info, call, link, addNode, addEdge)) continue;
     const localCall = expression.match(/^this\.([A-Za-z_$][\w$]*)$/);
     if (localCall) {
       const targetMethod = info.declaration.getMethod(localCall[1]);
@@ -469,7 +589,7 @@ function parseMethodRelations(
         const targetMethodId = classMethodId(info, targetMethod.getName());
         addNode(methodNode(info, targetMethod));
         addEdge(info.id, targetMethodId, "has_method");
-        addEdge(methodId, targetMethodId, "calls", { via: "this" });
+        link(call, targetMethodId, "calls", { via: "this" });
       }
     }
 
@@ -477,12 +597,17 @@ function parseMethodRelations(
     if (serviceCall) {
       const [, property, targetMethod] = serviceCall;
       const typeName = info.constructorTypes.get(property);
-      if (typeName) {
-        const target = ensureClass(typeName, classes, info.file, addNode);
+      const token = info.injectionTokens.get(property);
+      const bindings = token ? localBindings(info, token, classes) : [];
+      const binding = bindings.length === 1 ? bindings[0] : undefined;
+      if (typeName && (!token || binding?.implementation || !classes.providerBindings.has(token))) {
+        const target = binding?.implementation
+          ? ensureClass(binding.implementation, classes, binding.file, addNode)
+          : ensureClass(typeName, classes, info.file, addNode);
         const targetMethodId = classMethodId(target, targetMethod);
-        addNode({ id: targetMethodId, type: "method", label: `${target.name}.${targetMethod}`, name: targetMethod, file: target.file, framework: "nestjs", language: "typescript", confidence: classes.byName.has(typeName) ? 1 : 0.75, source: classes.byName.has(typeName) ? "ast" : "heuristic", metadata: { class: target.name, method: targetMethod } });
+        addNode({ id: targetMethodId, type: "method", label: `${target.name}.${targetMethod}`, name: targetMethod, file: target.file, framework: "nestjs", language: "typescript", confidence: classes.byName.has(target.name) ? 1 : 0.75, source: classes.byName.has(target.name) ? "ast" : "heuristic", metadata: { class: target.name, method: targetMethod } });
         addEdge(target.id, targetMethodId, "has_method");
-        addEdge(methodId, targetMethodId, "calls", { via: property });
+        link(call, targetMethodId, "calls", { via: property });
         const entityName = info.repositoryEntities.get(property);
         if (entityName && (typeOrmReadMethods.has(targetMethod) || typeOrmWriteMethods.has(targetMethod))) {
           const { id: tableId, name: tableName } = tableForEntity(entityName, classes, info.file);
@@ -508,7 +633,7 @@ function parseMethodRelations(
         addNode({ id: operationId, type: "method", label: `${modelName}.${operation}`, name: operation, file: model.file, framework: "sequelize", language: "typescript", source: "ast", confidence: 1, metadata: { class: modelName, method: operation, databaseOperation: true } });
         addNode({ id: tableId, type: "table", label: tableName, name: tableName, framework: "sequelize", source: "ast", confidence: 1 });
         addEdge(model.id, operationId, "has_method", { generatedFromUsage: true });
-        addEdge(methodId, operationId, "calls", { orm: "sequelize" });
+        link(call, operationId, "calls", { orm: "sequelize" });
         addEdge(operationId, tableId, sequelizeReadMethods.has(operation) ? "reads" : "writes", { operation, orm: "sequelize" });
       }
     }
@@ -523,7 +648,7 @@ function parseMethodRelations(
         addNode({ id: operationId, type: "method", label: `${typeName}.${modelName}.${operation}`, name: operation, file: info.file, framework: "prisma", source: "ast", confidence: 1, metadata: { class: typeName, model: modelName, method: operation, databaseOperation: true } });
         const prismaService = ensureClass(typeName, classes, info.file, addNode, "service");
         addEdge(prismaService.id, operationId, "has_method", { generatedFromUsage: true });
-        addEdge(methodId, operationId, "calls", { via: property, orm: "prisma" });
+        link(call, operationId, "calls", { via: property, orm: "prisma" });
         addEdge(operationId, tableId, readMethods.has(operation) ? "reads" : "writes", { operation, via: property, orm: "prisma" });
       }
     }
@@ -533,7 +658,7 @@ function parseMethodRelations(
       const relationKey = `${drizzleOperation.type}:${drizzleOperation.table.tableId}:${drizzleOperation.operation}`;
       if (!dataRelations.has(relationKey)) {
         dataRelations.add(relationKey);
-        addEdge(methodId, drizzleOperation.table.tableId, drizzleOperation.type, {
+        link(call, drizzleOperation.table.tableId, drizzleOperation.type, {
           operation: drizzleOperation.operation,
           schemaVariable: drizzleOperation.table.variable,
           orm: "drizzle",
@@ -546,7 +671,11 @@ function parseMethodRelations(
       for (const api of extractExternalApis(argumentsText)) {
         const id = `external_api:${api}`;
         addNode({ id, type: "external_api", label: api, name: api, confidence: 0.98, source: "static_analysis", metadata: { client: expression } });
-        addEdge(methodId, id, "connects_to", { client: expression });
+        const destination = httpDestination(call, expression);
+        const graphql = destination?.verb === "POST" ? graphqlBody(call,expression,classes.fileNames) : undefined;
+        link(call, id, "connects_to", { client: expression, ...(destination?.client === api
+          ? { destination:{...destination,graphql}, relationshipKey:destination.verb+" "+destination.path+
+              (graphql ? "#graphql:"+JSON.stringify(graphql) : "") } : {}) });
       }
       for (const envName of extractEnvNames(argumentsText)) {
         const envId = `environment_variable:${envName}`;
@@ -554,17 +683,44 @@ function parseMethodRelations(
         addNode({ id: envId, type: "environment_variable", label: envName, name: envName, source: "static_analysis", confidence: 1, metadata: { valueStored: false } });
         addNode({ id: externalId, type: "external_api", label: `Unknown API (${envName})`, name: envName, source: "heuristic", confidence: 0.7, metadata: { hostUnknown: true, configuredBy: envName, client: expression } });
         addEdge(envId, externalId, "connects_to", { hostUnknown: true });
-        addEdge(methodId, externalId, "connects_to", { client: expression, configuredBy: envName }, "heuristic", 0.7);
+        link(call, externalId, "connects_to", { client: expression, configuredBy: envName }, true);
       }
     }
   }
 
-  const text = method.getText();
-  for (const envName of extractEnvNames(text)) {
-    const id = `environment_variable:${envName}`;
-    addNode({ id, type: "environment_variable", label: envName, name: envName, confidence: 1, source: "static_analysis", metadata: { valueStored: false } });
-    addEdge(methodId, id, "uses");
+  if (!/process\.env|configService\.get/.test(method.getText())) return;
+  for (const node of method.getBody()?.getDescendants() ?? []) {
+    if (!(Node.isPropertyAccessExpression(node) || Node.isElementAccessExpression(node) ||
+          Node.isCallExpression(node) || Node.isVariableDeclaration(node))) continue;
+    const access = Node.isVariableDeclaration(node) ? node.getInitializer() : node.getExpression();
+    if (!access || !["process.env", "configService.get", "this.configService.get"].includes(access.getText())) continue;
+    for (const envName of extractEnvNames(node.getText())) {
+      const id = `environment_variable:${envName}`;
+      addNode({ id, type: "environment_variable", label: envName, name: envName, confidence: 1, source: "static_analysis", metadata: { valueStored: false } });
+      link(node, id, "uses", {});
+    }
   }
+}
+
+function callSite(node: Node, method: MethodDeclaration, file: string) {
+  const context = [];
+  for (let parent = node.getParent(); parent && parent !== method; parent = parent.getParent()) {
+    if (Node.isArrowFunction(parent) || Node.isFunctionExpression(parent) || Node.isFunctionDeclaration(parent)) context.push("callback");
+    if (Node.isCatchClause(parent)) context.push("catch");
+    if (Node.isIfStatement(parent) || Node.isConditionalExpression(parent) || Node.isSwitchStatement(parent) ||
+        Node.isBinaryExpression(parent) || Node.isForStatement(parent) || Node.isForOfStatement(parent) ||
+        Node.isForInStatement(parent) || Node.isWhileStatement(parent) || Node.isDoStatement(parent)) context.push("conditional");
+    if (Node.isCallExpression(parent)) context.push(parent.getExpression().getText() === "Promise.all" ? "parallel" : "nested");
+  }
+  const array=node.getParent();
+  const group=array && Node.isArrayLiteralExpression(array) ? array.getParent() : undefined;
+  const parallelGroup=group && Node.isCallExpression(group) && group.getExpression().getText()==="Promise.all"
+    ? group.getStart() : undefined;
+  const {guards,stopped} = controlFlow(node,method);
+  return { file, startLine: node.getStartLineNumber(), endLine: node.getEndLineNumber(),
+    ...(parallelGroup !== undefined ? {parallelGroup} : {}),
+    ...(guards.length ? {guards} : {}), ...(stopped ? {stopped:true} : {}),
+    offset: node.getStart(), awaited: Node.isAwaitExpression(node.getParent()), context };
 }
 
 function parseTypeOrm(info: ClassInfo, classes: ClassRegistry, addNode: NodeAdder, addEdge: EdgeAdder) {
@@ -885,13 +1041,14 @@ function detectDrizzleOperation(text: string, tables: Map<string, DrizzleTableIn
   return null;
 }
 
-function parseImports(sourceFile: SourceFile, projectRoot: string, addNode: NodeAdder, addEdge: EdgeAdder) {
+function parseImports(sourceFile: SourceFile, projectRoot: string, sources: Map<string, SourceFile>, addNode: NodeAdder, addEdge: EdgeAdder) {
   const from = `file:${relativePath(projectRoot, sourceFile.getFilePath())}`;
   for (const declaration of sourceFile.getImportDeclarations()) {
     const specifier = declaration.getModuleSpecifierValue();
     const target = declaration.getModuleSpecifierSourceFile();
-    if (target?.getFilePath().startsWith(resolve(projectRoot))) {
-      addEdge(from, `file:${relativePath(projectRoot, target.getFilePath())}`, "imports", { specifier });
+    const path = target && relativePath(projectRoot, target.getFilePath());
+    if (path && sources.has(path)) {
+      addEdge(from, `file:${path}`, "imports", { specifier });
       continue;
     }
     const packageName = importedPackageName(specifier);
@@ -906,11 +1063,8 @@ function parseTest(sourceFile: SourceFile, file: string, classes: ClassRegistry,
   const id = `test:${file}`;
   addNode({ id, type: "test", label: basename(file), name: basename(file), file, language: "typescript", source: "static_analysis", confidence: 1 });
   addEdge(`file:${file}`, id, "declares");
-  for (const declaration of sourceFile.getImportDeclarations()) {
-    for (const namedImport of declaration.getNamedImports()) {
-      const target = resolveClass(namedImport.getName(), classes, file);
-      if (target) addEdge(id, target.id, "tests");
-    }
+  for (const [target,testSites] of testLinks(sourceFile,classes.byDeclaration,classMethodId)) {
+    addEdge(id,target,"tests",{testSites});
   }
 }
 
@@ -927,6 +1081,12 @@ async function parseEnvironmentFiles(context: AdapterContext, addNode: NodeAdder
   }
 }
 
+// Git/registry URLs and shell commands can carry credentials. A summary only
+// needs script names and simple version ranges.
+function packageVersion(value: unknown) {
+  return typeof value === "string" && /^[\w.~*^+<>=| -]+$/.test(value) ? value : undefined;
+}
+
 async function parsePackageJson(context: AdapterContext, addNode: NodeAdder, addEdge: EdgeAdder) {
   const packageFile = context.files.find((file) => file.path === "package.json");
   if (!packageFile) return;
@@ -941,14 +1101,19 @@ async function parsePackageJson(context: AdapterContext, addNode: NodeAdder, add
       file: "package.json",
       source: "package_json",
       confidence: 1,
-      metadata: { version: packageJson.version, scripts: packageJson.scripts ?? {}, packageManager: packageJson.packageManager },
+      metadata: {
+        version: packageVersion(packageJson.version),
+        scriptNames: Object.keys(packageJson.scripts ?? {}),
+        packageManager: typeof packageJson.packageManager === "string" && /^[\w.-]+@[\w.+-]+$/.test(packageJson.packageManager)
+          ? packageJson.packageManager : undefined,
+      },
     });
     addEdge("file:package.json", packageNodeId, "declares", undefined, "package_json");
     addEdge("project:root", packageNodeId, "contains", undefined, "package_json");
     const dependencies = { ...packageJson.dependencies, ...packageJson.devDependencies };
     for (const [name, version] of Object.entries(dependencies)) {
       const id = `library:${name}`;
-      addNode({ id, type: "library", label: name, name, file: "package.json", source: "package_json", confidence: 1, metadata: { version, devDependency: Boolean(packageJson.devDependencies?.[name]) } });
+      addNode({ id, type: "library", label: name, name, file: "package.json", source: "package_json", confidence: 1, metadata: { version: packageVersion(version), devDependency: Boolean(packageJson.devDependencies?.[name]) } });
       addEdge("project:root", id, "depends_on", undefined, "package_json");
     }
   } catch {
@@ -969,6 +1134,22 @@ function parseAppliedDecorators(decorators: Decorator[], ownerId: string, classe
   }
 }
 
+// Resolving types across incomplete checkouts can throw inside TypeScript.
+// Keep explicit annotations verbatim and isolate only the checker call.
+function valueTypeText(node: ParameterDeclaration | PropertyDeclaration): string {
+  const annotation = node.getTypeNode();
+  if (annotation) return annotation.getText();
+  try { return node.getType().getText(node); }
+  catch { return "unknown"; }
+}
+
+function returnTypeText(node: MethodDeclaration | FunctionDeclaration): string {
+  const annotation = node.getReturnTypeNode();
+  if (annotation) return annotation.getText();
+  try { return node.getReturnType().getText(node); }
+  catch { return "unknown"; }
+}
+
 function methodNode(info: ClassInfo, method: MethodDeclaration): GraphNode {
   const methodName = method.getName();
   return {
@@ -978,9 +1159,11 @@ function methodNode(info: ClassInfo, method: MethodDeclaration): GraphNode {
     metadata: {
       class: info.name,
       method: methodName,
+      outboxWrites: outboxWrites(method,info.file),
+      implementationLine: method.getNameNode().getStartLineNumber(),
       parameters: method.getParameters().map((parameter) => ({ name: parameter.getName(), type: parameter.getTypeNode()?.getText() ?? "unknown" })),
-      returnType: method.getReturnTypeNode()?.getText() ?? method.getReturnType().getText(method),
-      sourcePreview: trimSource(method.getText()),
+      returnType: returnTypeText(method),
+      sourcePreview: sourcePreview(method),
     },
   };
 }
@@ -1018,7 +1201,7 @@ function getConstructorInfo(declaration: ClassDeclaration): Pick<ClassInfo, "con
       }
       const injectDecorator = parameter.getDecorator("Inject");
       const token = expressionValue(injectDecorator?.getArguments()[0]);
-      const declaredType = simpleType(parameter.getTypeNode()?.getText() ?? parameter.getType().getText());
+      const declaredType = simpleType(valueTypeText(parameter));
       if (token) injectionTokens.set(parameter.getName(), token);
       constructorTypes.set(parameter.getName(), declaredType && !["any", "unknown", "object", "Object"].includes(declaredType) ? declaredType : token);
     }
@@ -1173,6 +1356,7 @@ function parseAsyncConsumer(
       addEdge(topicId, methodId, "delivers_to", {
         transport,
         decorator: decorator.getName(),
+        literalPattern: !!pattern && Node.isStringLiteral(pattern),
         consumer: info.name,
         handler: method.getName(),
         evidence: nodeEvidence(decorator, info.file, "nestjs.message-consumer"),
@@ -1202,6 +1386,8 @@ function parseAsyncConsumer(
     addEdge(queueId, methodId, "delivers_to", {
       transport: "bull",
       decorator: "Process",
+      literalQueue: !!processor?.getArguments()[0] && Node.isStringLiteral(processor.getArguments()[0]),
+      literalJob: !!decorator.getArguments()[0] && Node.isStringLiteral(decorator.getArguments()[0]),
       processor: info.name,
       handler: method.getName(),
       job: jobName,
@@ -1212,7 +1398,7 @@ function parseAsyncConsumer(
 function parseAsyncProducerCall(
   info: ClassInfo,
   call: CallExpression,
-  methodId: string,
+  link: (call: Node, to: string, type: GraphEdge["type"], metadata: Record<string, unknown>) => void,
   addNode: NodeAdder,
   addEdge: EdgeAdder,
 ): boolean {
@@ -1227,8 +1413,8 @@ function parseAsyncProducerCall(
       if (!topic) return false;
       const transport = eventEmitter ? "event-emitter" : messageTransport(property, typeName, info) ?? "nest-microservice";
       const topicId = addMessageTopic(topic, info.file, addNode, addEdge, transport);
-      addEdge(methodId, topicId, "publishes_to", {
-        transport, operation, client: property,
+      link(call, topicId, "publishes_to", {
+        transport, operation, client: property, relationshipKey:property+"."+operation, literalTopic: Node.isStringLiteral(call.getArguments()[0]),
         evidence: nodeEvidence(call, info.file, "messaging.producer-call"),
       });
       return true;
@@ -1246,7 +1432,7 @@ function parseAsyncProducerCall(
         : expressionValue(args[0]);
       if (!destination) return false;
       const topicId = addMessageTopic(destination, info.file, addNode, addEdge, "rabbitmq");
-      addEdge(methodId, topicId, "publishes_to", {
+      link(call, topicId, "publishes_to", {
         transport: "rabbitmq", operation, client: property,
         evidence: nodeEvidence(call, info.file, "rabbitmq.producer-call"),
       });
@@ -1254,15 +1440,7 @@ function parseAsyncProducerCall(
     }
   }
 
-  const queueCall = expression.match(/^this\.([A-Za-z_$][\w$]*)\.(add|addBulk)$/);
-  if (!queueCall) return false;
-  const [, property, operation] = queueCall;
-  const queueName = info.queueTokens.get(property);
-  if (!queueName) return false;
-  const queueId = addQueueNode(queueName, info.file, addNode);
-  const job = expressionValue(call.getArguments()[0]);
-  addEdge(methodId, queueId, "enqueues", { transport: "bull", operation, ...(job ? { job } : {}), evidence: nodeEvidence(call, info.file, "bull.queue-producer") });
-  return true;
+  return false;
 }
 
 function callDestination(call: CallExpression, keys: string[]): string {
@@ -1338,9 +1516,23 @@ function importsPackage(info: ClassInfo, importedName: string, packageName: stri
   });
 }
 
-function addProviderToken(token: string, file: string, addNode: NodeAdder): string {
-  const clean = cleanToken(token);
-  const id = `provider:${clean}`;
+function tokenId(token: string, classes: ClassRegistry, scopeId: string) {
+  const id = "provider:" + cleanToken(token);
+  const bindings = classes.providerBindings.get(token);
+  return bindings && (bindings.length > 1 || bindings[0].moduleId !== scopeId) ? id + "@" + scopeId : id;
+}
+
+function localBindings(info: ClassInfo, token: string, classes: ClassRegistry) {
+  const bindings = classes.providerBindings.get(token) ?? [];
+  const { owners, imports, multiple } = classes.scopes;
+  const modules = owners.get(info.id);
+  if (!modules?.size) return multiple || bindings.length > 1 ? [] : bindings;
+  const local = bindings.filter(b => modules.has(b.moduleId));
+  if (local.length) return local;
+  return bindings.filter(b => [...modules].some(owner => imports.get(owner)?.has(b.moduleId)));
+}
+
+function addProviderToken(token: string, file: string, addNode: NodeAdder, id: string): string {
   addNode({ id, type: "provider", label: token, name: token, file, framework: "nestjs", source: "config", confidence: 1, metadata: { injectionToken: true, token } });
   return id;
 }
@@ -1520,11 +1712,6 @@ function sequelizePrimaryColumn(modelName: string, classes: ClassRegistry, file?
   return primary ? sequelizeColumnName(primary) : "id";
 }
 
-function joinRoute(...parts: string[]): string {
-  const joined = `/${parts.join("/")}`.replace(/\/+/g, "/");
-  return joined.length > 1 && joined.endsWith("/") ? joined.slice(0, -1) : joined;
-}
-
 function simpleType(value: string): string {
   return value.replace(/^typeof\s+/, "").split(/[<|&\[\].]/)[0].trim().split(".").at(-1) ?? value;
 }
@@ -1537,18 +1724,36 @@ function relativePath(root: string, file: string): string {
   return relative(resolve(root), resolve(file)).replaceAll("\\", "/");
 }
 
-function trimSource(source: string): string {
-  return source.length > 4000 ? `${source.slice(0, 4000)}\n...` : source;
+function sourcePreview(node:Node): string {
+  let source = node.getText();
+  // Preserve line offsets for highlighting. Mask inline credentials and GraphQL variables
+  // in class previews as well as method previews, before truncating either one.
+  if (/variables|token|password|secret|authorization|api[_-]?key/i.test(source)) {
+    const start = node.getStart();
+    let last = 0;
+    const parts: string[] = [];
+    for (const property of node.getDescendantsOfKind(SyntaxKind.PropertyAssignment)) {
+      const key = property.getName().replace(/^['"]|['"]$/g,"");
+      const value = property.getInitializer();
+      if (!value || !/^(?:variables|(?:access|refresh|auth)?[_-]?token|password|secret|authorization|api[_-]?key)$/i.test(key)) continue;
+      const offset=value.getStart()-start;
+      if (offset<last) continue;
+      parts.push(source.slice(last,offset), "/* … */", value.getText().replace(/[^\n]/g,""));
+      last=value.getEnd()-start;
+    }
+    if (last) source=parts.join("")+source.slice(last);
+  }
+  return trimSource(source);
 }
 
-function isTestFile(file: string): boolean {
-  return /\.(spec|test)\.[jt]s$/.test(file);
+function trimSource(source: string): string {
+  return source.length > 4000 ? `${source.slice(0, 4000)}\n...` : source;
 }
 
 function dtoFields(declaration: ClassDeclaration) {
   return declaration.getProperties().map((property) => ({
     name: property.getName(),
-    type: property.getTypeNode()?.getText() ?? property.getType().getText(property),
+    type: valueTypeText(property),
     optional: property.hasQuestionToken(),
     validators: property.getDecorators().map((decorator) => decorator.getName()),
   }));
@@ -1579,7 +1784,7 @@ function addDecoratorNode(name: string, file: string, declaration: Node, addNode
   addNode({
     id, type: "decorator", label: name, name, file, language: "typescript", framework: "nestjs",
     source: "ast", confidence: 1, sourceLocation: location(file, declaration),
-    metadata: { sourcePreview: trimSource(declaration.getText()) },
+    metadata: { sourcePreview: sourcePreview(declaration) },
   });
   addEdge(`file:${file}`, id, "declares");
 }
@@ -1590,17 +1795,10 @@ function functionNode(declaration: FunctionDeclaration, id: string, file: string
     language: "typescript", source: "ast", confidence: 1, sourceLocation: location(file, declaration),
     metadata: {
       parameters: declaration.getParameters().map((parameter) => ({ name: parameter.getName(), type: parameter.getTypeNode()?.getText() ?? "unknown" })),
-      returnType: declaration.getReturnTypeNode()?.getText() ?? declaration.getReturnType().getText(declaration),
-      sourcePreview: trimSource(declaration.getText()),
+      returnType: returnTypeText(declaration),
+      sourcePreview: sourcePreview(declaration),
     },
   };
-}
-
-function findGlobalPrefix(sourceFiles: SourceFile[]): string {
-  for (const sourceFile of sourceFiles) {
-    for (const match of sourceFile.getText().matchAll(/\.setGlobalPrefix\(\s*['"`]([^'"`]+)['"`]/g)) return match[1];
-  }
-  return "";
 }
 
 function parseBootstrapGlobals(sourceFile: SourceFile, file: string, classes: ClassRegistry, addNode: NodeAdder, addEdge: EdgeAdder) {
@@ -1682,3 +1880,27 @@ type EdgeAdder = (
   source?: GraphEdge["source"],
   confidence?: number,
 ) => void;
+
+// Evidence of an outbox write is deliberately separate from a broker publication.
+function outboxWrites(method:MethodDeclaration,file:string) {
+  if (!/outbox/i.test(method.getText())) return;
+  const writes=[];
+  for (const call of method.getDescendantsOfKind(SyntaxKind.CallExpression)) {
+    const store=call.getExpression().getText().match(/^this\.((?:\w+\.)?\w*outbox\w*)\.(?:save|insert|create)$/i)?.[1];
+    if (!store) continue;
+    let object=call.getArguments()[0];
+    if (!Node.isObjectLiteralExpression(object)) continue;
+    const data=object.getProperty("data");
+    if (data && Node.isPropertyAssignment(data)) object=data.getInitializerOrThrow();
+    if (!Node.isObjectLiteralExpression(object) || object.getProperties().some(p=>!Node.isPropertyAssignment(p) ||
+        Node.isComputedPropertyName(p.getNameNode()))) continue;
+    const fields=object.getProperties().filter(p=>Node.isPropertyAssignment(p) && ["topic","eventType"].includes(p.getName()));
+    if (fields.length!==1 || !Node.isPropertyAssignment(fields[0])) continue;
+    const value=fields[0].getInitializer();
+    if (!value || !Node.isStringLiteral(value) || !/^[\w.-]+$/.test(value.getLiteralText())) continue;
+    const site=callSite(call,method,file);
+    if (site.stopped || site.context.includes("callback")) continue;
+    writes.push({store,topic:value.getLiteralText(),startLine:site.startLine,endLine:site.endLine});
+  }
+  return writes.length ? writes : undefined;
+}

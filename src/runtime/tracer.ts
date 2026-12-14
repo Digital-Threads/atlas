@@ -1,5 +1,6 @@
 import { appendFile, mkdir } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
+import { edgeKey } from "../core/edge-key.js";
 import type { GraphEdgeType, RuntimeTraceEvent } from "../core/types.js";
 
 export interface RuntimeTracerOptions {
@@ -20,7 +21,7 @@ export class RuntimeTracer {
 
   record(event: RuntimeTraceEvent): void {
     if (!event.from || !event.to || !event.type) return;
-    const key = `${event.from}|${event.type}|${event.to}`;
+    const key = JSON.stringify([event.schemaVersion ?? 1, event.workspaceRevision, edgeKey(event)]);
     const current = this.pending.get(key);
     this.pending.set(key, {
       ...current,

@@ -1,0 +1,101 @@
+/* Primitives shared by the explorer. Keep the graph library's own buttons isolated. */
+.btn, .switch, .badge {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.btn {
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: var(--button-weight);
+  padding: 0 var(--button-padding);
+  min-height: var(--button-height);
+  cursor: pointer;
+  border-radius: var(--button-radius);
+  justify-content: center;
+}
+.btn:disabled {cursor:default; opacity:.42}
+.btn:hover:not(:disabled) {background:var(--active); color:var(--accent)}
+.btn-outline {border:1px solid var(--line)}
+.btn-primary {background:var(--accent); color:var(--on-accent); border:1px solid var(--accent); padding:0 15px}
+.btn-primary:hover:not(:disabled) {background:var(--accent-hover); color:var(--on-accent)}
+.btn-link {color:var(--accent); font-size:13px}
+.select {
+  min-height:var(--button-height); min-width:0; padding:0 32px 0 var(--button-padding);
+  color:var(--ink); font:inherit; font-size:14px; font-weight:var(--button-weight);
+  appearance:none; cursor:pointer; text-overflow:ellipsis;
+  background:linear-gradient(45deg,transparent 46%,var(--muted) 47% 66%,transparent 67%) right 16px center/7px 7px no-repeat,
+    linear-gradient(-45deg,transparent 46%,var(--muted) 47% 66%,transparent 67%) right 12px center/7px 7px no-repeat var(--surface);
+  border:1px solid var(--line); border-radius:var(--button-radius); box-shadow:var(--shadow);
+}
+.select:hover:not(:disabled),.btn-outline:hover:not(:disabled) {border-color:var(--card-path)}
+.select:disabled {cursor:default; opacity:.55}
+@media (forced-colors:active) {
+  .select {appearance:auto; padding-right:var(--button-padding)}
+}
+@media (prefers-reduced-motion:no-preference) {
+  .btn,.select {transition:background-color .14s,border-color .14s,color .14s}
+}
+:focus-visible, .react-flow__node:focus-visible {outline:3px solid var(--focus); outline-offset:-3px}
+.switch {gap:0; padding:3px; margin:10px 0; background:var(--control-bg); border-radius:calc(var(--button-radius) + 2px)}
+.switch .btn {flex:1; padding:0 5px; font-size:12px; min-height:calc(var(--button-height) - 4px)}
+.switch [aria-pressed=true] {background:var(--surface); color:var(--accent); box-shadow:var(--shadow)}
+.badge {
+  width:fit-content; border-radius:var(--badge-radius); padding:4px 7px; margin:12px 0 18px;
+  color:var(--accent-text); background:var(--active); font-size:12px; font-weight:600; gap:4px;
+}
+.badge.inferred {color:var(--inference); background:var(--inference-bg)}
+dialog {
+  width:min(560px,95vw); max-height:85dvh; padding:0; border:1px solid var(--line);
+  border-radius:var(--dialog-radius); color:inherit; background:var(--surface); margin:12dvh auto auto;
+}
+dialog::backdrop {background:var(--dialog-mask)}
+@media (max-width:760px) {
+  .select {min-height:max(44px,var(--button-height)); font-size:16px}
+  .btn, .switch .btn {min-height:max(44px, var(--button-height)); min-width:44px}
+  .badge {margin:9px 0}
+}
+
+.graphic-fallback {display:flex; flex:1; min-height:0; padding:16px; overflow:auto; background:var(--canvas); color:var(--body);
+  font-size:14px; text-align:center}
+.graphic-fallback>div {margin:auto; max-width:360px}
+.graphic-fallback strong,.graphic-fallback>div>div {display:flex; align-items:center; gap:10px; justify-content:center; flex-wrap:wrap}
+.graphic-fallback strong {font-size:17px; color:var(--ink)}
+.graphic-fallback strong svg {color:var(--accent)}
+.graphic-fallback p {line-height:1.45; margin:8px 0 15px}
+.graphic-fallback .btn {min-height:44px}
+@media(max-width:900px) {
+  .db-screen .graphic-fallback,.journey-left .graphic-fallback {flex:none; min-height:160px}
+  .topology .topo-main:has(.graphic-fallback) {height:auto; padding-bottom:0}
+}
+
+.sr-only {position:absolute; height:1px; width:1px; padding:0; overflow:hidden; clip-path:inset(50%); white-space:nowrap}
+.btn-primary:focus-visible {outline-color:var(--on-accent)}
+header :focus-visible, .lib-top .btn:focus-visible, .db-active .db-title:focus-visible {outline-color:var(--on-chrome)}
+button.line:focus-visible {outline-color:var(--code-file)}
+@media (forced-colors:active) {
+  .btn[aria-pressed="true"], .btn[aria-current], .results .hit {outline:2px solid Highlight;outline-offset:-3px}
+}
+@media (prefers-reduced-motion:reduce) {
+  *, *::before, *::after {animation:none!important;transition:none!important;scroll-behavior:auto!important}
+}
+
+.react-flow .react-flow__attribution a {font-size:12px;color:var(--body)}
+.react-flow .react-flow__attribution a:hover {text-decoration:underline}
+
+/* A touch-capable tablet can have the same viewport as a laptop. */
+@media (any-pointer:coarse) {
+  :root {--touch-target:44px}
+  .btn, .switch .btn, .select {
+    min-height:max(44px,var(--button-height));
+  }
+  .btn {min-width:44px}
+  header a, button.line, input[type=search], .lib-top input[type=search] {min-height:44px}
+  .react-flow .react-flow__attribution {background:transparent}
+  .react-flow .react-flow__attribution a {
+    display:flex; align-items:end; min-height:44px; padding-inline:3px;
+    background:linear-gradient(to top,var(--surface) 18px,transparent 18px);
+  }
+}

@@ -4,28 +4,27 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { extname, resolve, sep } from "node:path";
 
 const mimeTypes: Record<string, string> = {
-  ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
+  ".txt": "text/plain; charset=utf-8", ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
   ".css": "text/css; charset=utf-8", ".json": "application/json; charset=utf-8",
 };
 const securityHeaders = {
   "cache-control": "no-store",
-  // The bundled design runtime compiles Atlas-owned viewer logic with Function.
-  "content-security-policy": "default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+  "content-security-policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
   "cross-origin-opener-policy": "same-origin",
   "referrer-policy": "no-referrer",
   "x-content-type-options": "nosniff",
 } as const;
 
-export async function serveViewer(viewerPath: string, port = 4317): Promise<Server> {
+export async function serveViewer(viewerPath: string, port = 4317, entry: "index.html" | "system.html" = "index.html"): Promise<Server> {
   const requestedRoot = resolve(viewerPath);
   const root = await realpath(requestedRoot).catch(() => {
     throw new Error(`Viewer not found: ${requestedRoot}`);
   });
-  const indexStat = await stat(resolve(root, "index.html")).catch(() => null);
+  const indexStat = await stat(resolve(root, entry)).catch(() => null);
   if (!indexStat?.isFile()) throw new Error(`Viewer not found: ${requestedRoot}`);
 
   const server = createServer((request, response) => {
-    void handleRequest(root, request, response).catch(() => {
+    void handleRequest(root, request, response, entry).catch(() => {
       if (response.headersSent) response.destroy();
       else send(response, 500, "Internal server error");
     });
@@ -41,10 +40,11 @@ export async function serveViewer(viewerPath: string, port = 4317): Promise<Serv
   const address = server.address();
   const actualPort = typeof address === "object" && address ? address.port : port;
   console.log(`Atlas viewer: http://localhost:${actualPort}`);
+  console.log("Local viewer only. Reports can include source code. Do not forward this port or share the folder.");
   return server;
 }
 
-async function handleRequest(root: string, request: IncomingMessage, response: ServerResponse): Promise<void> {
+async function handleRequest(root: string, request: IncomingMessage, response: ServerResponse, entry: string): Promise<void> {
   for (const [name, value] of Object.entries(securityHeaders)) response.setHeader(name, value);
   if (request.method !== "GET" && request.method !== "HEAD") {
     response.setHeader("allow", "GET, HEAD");
@@ -60,7 +60,7 @@ async function handleRequest(root: string, request: IncomingMessage, response: S
     return;
   }
 
-  const requested = resolve(root, pathname === "/" ? "index.html" : `.${pathname}`);
+  const requested = resolve(root, pathname === "/" ? entry : `.${pathname}`);
   if (!isInside(root, requested)) {
     send(response, 403, "Forbidden");
     return;

@@ -13,10 +13,40 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  archive:
+    name: Build the package once
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      sha256: ${{ steps.pack.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22.13.0
+          cache: npm
+      - run: npm ci
+      - run: npm run build:cli
+      - id: pack
+        name: Record revision and package checksum
+        run: |
+          filename="$(npm pack --ignore-scripts --silent --pack-destination "$RUNNER_TEMP")"
+          mv "$RUNNER_TEMP/$filename" "$RUNNER_TEMP/atlas.tgz"
+          digest="$(sha256sum "$RUNNER_TEMP/atlas.tgz" | cut -d' ' -f1)"
+          echo "sha256=$digest" >> "$GITHUB_OUTPUT"
+          echo "$GITHUB_SHA · $filename · SHA-256 $digest" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: atlas-package
+          path: ${{ runner.temp }}/atlas.tgz
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
   check:
-    name: Node 22 / ${{ matrix.os }}
+    needs: archive
+    name: Node 22 + 24 / ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -25,7 +55,51 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
         with:
-          node-version: 22.13.1
+          node-version: 22.13.0
           cache: npm
       - run: npm ci
       - run: npm run check
+      - name: Verify static analysis and offline browsers
+        if: runner.os == 'Linux'
+        run: |
+          node tests/diagnose.mjs --strict
+          npx playwright install --with-deps chromium firefox webkit
+          sudo apt-get install -y --no-install-recommends xdotool dbus-x11 xvfb xauth
+          mkdir -p outputs/browser
+          set -o pipefail
+          node tests/browser.mjs 2>&1 | tee outputs/browser/flow.log
+          node tests/catalog-browser.mjs 2>&1 | tee outputs/browser/catalog.log
+          node tests/keyboard-browser.mjs 2>&1 | tee outputs/browser/keyboard.log
+          node tests/touch-browser.mjs 2>&1 | tee outputs/browser/touch.log
+          xvfb-run -a -s "-screen 0 1400x1000x24 -nolisten tcp" dbus-run-session -- node tests/native-browser.mjs 2>&1 | tee outputs/browser/zoom.log
+          node tests/portable-browser.mjs 2>&1 | tee outputs/browser/portable.log
+      - uses: actions/download-artifact@v4
+        with:
+          name: atlas-package
+          path: ${{ runner.temp }}
+      - name: Install Chromium for package checks
+        if: runner.os != 'Linux'
+        run: npx playwright install chromium
+      - name: Verify the package on Node 22.13.0
+        shell: bash
+        env:
+          PACKAGE_SHA256: ${{ needs.archive.outputs.sha256 }}
+        run: bash tests/verify-install.sh
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24.x
+          cache: npm
+      - name: Verify the same package on Node 24
+        shell: bash
+        env:
+          PACKAGE_SHA256: ${{ needs.archive.outputs.sha256 }}
+        run: bash tests/verify-install.sh
+      - name: Save public fixture browser evidence
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: atlas-browser-failure-${{ matrix.os }}
+          path: outputs/browser
+          if-no-files-found: ignore
+          retention-days: 7
+          overwrite: true

@@ -1,30 +1,17 @@
+import { readCatalog } from "./fixtures/offline.mjs";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { performance } from "node:perf_hooks";
 import test from "node:test";
-import cytoscape from "cytoscape";
-import { GraphQuery, scanProject } from "../dist/index.js";
+import { scaleSources } from "./fixtures/scale.mjs";
+import { writeSources } from "./fixtures/scan-source.mjs";
+import { GraphQuery, indexCatalog, scanProject } from "../dist/index.js";
 
 test("scans the documented upper-bound NestJS fixture in under 30 seconds", async () => {
   const project = await mkdtemp(resolve(tmpdir(), "atlas-scale-"));
-  const src = resolve(project, "src");
-  await mkdir(src, { recursive: true });
-  await writeFile(resolve(project, "package.json"), JSON.stringify({ name: "atlas-scale", dependencies: { "@nestjs/common": "11.0.0", "@nestjs/core": "11.0.0" } }));
-  await writeFile(resolve(project, "tsconfig.json"), JSON.stringify({ compilerOptions: { experimentalDecorators: true } }));
-  await writeFile(resolve(src, "app.module.ts"), "import { Module } from '@nestjs/common'; @Module({}) export class AppModule {}\n");
-
-  const writes = [];
-  for (let index = 0; index < 100; index += 1) {
-    const methods = Array.from({ length: 10 }, (_, method) => "@Get('r" + method + "') route" + method + "() { return " + method + "; }").join("\n");
-    writes.push(writeFile(resolve(src, "controller-" + index + ".ts"), "import { Controller, Get } from '@nestjs/common'; @Controller('c" + index + "') export class Controller" + index + " { " + methods + " }\n"));
-  }
-  for (let index = 0; index < 300; index += 1) {
-    writes.push(writeFile(resolve(src, "service-" + index + ".ts"), "import { Injectable } from '@nestjs/common'; @Injectable() export class Service" + index + "Service { first(){} second(){} }\n"));
-  }
-  for (let index = 0; index < 599; index += 1) writes.push(writeFile(resolve(src, "file-" + index + ".ts"), "export const value" + index + " = " + index + ";\n"));
-  await Promise.all(writes);
+  await writeSources(project, scaleSources());
 
   const started = performance.now();
   const result = await scanProject({ projectPath: project });
@@ -39,16 +26,11 @@ test("scans the documented upper-bound NestJS fixture in under 30 seconds", asyn
   JSON.parse(await readFile(resolve(project, ".atlas/viewer/graph.json"), "utf8"));
   assert.ok(performance.now() - parseStarted < 3000, "viewer graph JSON should parse in under 3 seconds");
 
-  const elements = [];
-  for (let index = 0; index < 5000; index += 1) {
-    elements.push({ data: { id: `node-${index}`, label: `Node ${index}` }, position: { x: index % 100, y: Math.floor(index / 100) } });
-    if (index > 0) elements.push({ data: { id: `edge-${index}`, source: `node-${index - 1}`, target: `node-${index}` } });
-  }
   const viewerStarted = performance.now();
-  const cy = cytoscape({ headless: true, elements, layout: { name: "preset" } });
-  assert.equal(cy.nodes().length, 5000);
-  assert.ok(performance.now() - viewerStarted < 3000, "Cytoscape should initialize a 5,000-node graph in under 3 seconds");
-  cy.destroy();
+  const catalog=indexCatalog(await readCatalog(result.outputPath));
+  assert.equal(catalog.nodes.size,result.graph.nodes.length);
+  assert.equal(catalog.edges.length,result.graph.edges.length);
+  assert.ok(performance.now()-viewerStarted < 3000,"the packaged catalog should load and index in under three seconds");
 });
 
 test("reuses unchanged analysis and invalidates it when source files change", async () => {
@@ -77,7 +59,7 @@ test("reuses unchanged analysis and invalidates it when source files change", as
   assert.equal(JSON.stringify(warm.graph), JSON.stringify(first.graph));
   assert.match(
     await readFile(resolve(project, ".atlas/viewer/index.html"), "utf8"),
-    /data-screen-label="Atlas app"/,
+    /data-view="system"/,
     "a cache hit must still refresh viewer assets after an Atlas upgrade",
   );
 

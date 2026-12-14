@@ -5,45 +5,66 @@ export function detectRisks(graph: ArchitectureGraph): ArchitectureRisk[] {
   const nodes = new Map(graph.nodes.map((node) => [node.id, node]));
   const outgoing = groupEdges(graph.edges, "from");
   const incoming = groupEdges(graph.edges, "to");
+  const owners = new Map(graph.edges.filter(e => e.type === "has_method").map(e => [e.to, e.from]));
+
+  function reachesService(handler: string) {
+    const owner = owners.get(handler);
+    const pending = new Set([handler]);
+    for (const method of pending) {
+      for (const edge of outgoing.get(method) ?? []) {
+        if (edge.type !== "calls") continue;
+        const target = nodes.get(edge.to);
+        const targetOwner = owners.get(edge.to);
+        if (target?.type === "service" || (targetOwner && nodes.get(targetOwner)?.type === "service")) return true;
+        if (owner && owner === targetOwner) pending.add(edge.to);
+      }
+    }
+    return false;
+  }
+
+  function databaseAccess(edge: GraphEdge) {
+    if (edge.type === "reads" || edge.type === "writes") return true;
+    if (edge.type !== "calls" || !nodes.get(edge.to)?.metadata?.databaseOperation) return false;
+    return outgoing.get(edge.to)?.some(op =>
+      (op.type === "reads" || op.type === "writes") && op.metadata?.orm === edge.metadata?.orm);
+  }
 
   for (const service of graph.nodes.filter((node) => node.type === "service")) {
-    const dependencies = (outgoing.get(service.id) ?? []).filter((edge) => edge.type === "injects");
-    if (dependencies.length > 5) {
-      risks.push(risk("too-many-dependencies", "high", `${service.label} has ${dependencies.length} injected dependencies`, "The service has a large dependency surface and may own too many responsibilities.", "Split the service by cohesive business capability.", service));
+    const edges = outgoing.get(service.id) ?? [];
+    const parameters = Array.isArray(service.metadata?.injectedParameters) ? service.metadata.injectedParameters
+      : [...new Set(edges.filter(e => e.type === "injects").map(e => e.metadata?.parameter ?? e.to))];
+    if (parameters.length > 5) {
+      risks.push({ ...risk("too-many-dependencies", "high", `${service.label} has ${parameters.length} injected dependencies`, "The service has a large dependency surface and may own too many responsibilities.", "Split the service by cohesive business capability.", service),
+        metadata: { parameters } });
     }
     const tested = (incoming.get(service.id) ?? []).some((edge) => edge.type === "tests");
     if (!tested) {
       risks.push(risk("missing-service-test", "medium", `${service.label} has no detected test`, "No *.spec.ts or *.test.ts import was linked to this service.", "Add focused unit tests for the service's public behavior.", service));
     }
-    const apiCount = new Set(walkTargets(service.id, graph, new Set(["has_method", "connects_to"]), 2)
+    const apiCount = new Set(walkTargets(service.id, outgoing, new Set(["has_method", "connects_to"]), 2)
       .filter((id) => nodes.get(id)?.type === "external_api")).size;
     if (apiCount > 3) {
-      risks.push(risk("too-many-external-apis", "high", `${service.label} connects to ${apiCount} external APIs`, "The service coordinates many remote systems and has a wide failure surface.", "Move integrations behind dedicated adapters and define timeout/fallback policies.", service));
+      risks.push(risk("too-many-external-apis", "high", `${service.label} connects to ${apiCount} external APIs`, "The service coordinates many remote systems and has a wide failure surface.", "Move integrations behind dedicated adapters and define timeout/fallback policies.", service, apiCount));
     }
   }
 
   for (const controller of graph.nodes.filter((node) => node.type === "controller")) {
     const methods = (outgoing.get(controller.id) ?? []).filter((edge) => edge.type === "has_method");
     if (methods.length > 10) {
-      risks.push(risk("large-controller", "medium", `${controller.label} exposes ${methods.length} methods`, "The controller may be handling too many responsibilities.", "Split routes into smaller controllers grouped by resource or use case.", controller));
+      risks.push(risk("large-controller", "medium", `${controller.label} exposes ${methods.length} methods`, "The controller may be handling too many responsibilities.", "Split routes into smaller controllers grouped by resource or use case.", controller, methods.length));
     }
-    const directDatabase = methods.some((edge) => (outgoing.get(edge.to) ?? []).some((item) => item.type === "reads" || item.type === "writes"));
+    const directDatabase = methods.flatMap(edge => outgoing.get(edge.to) ?? []).find(databaseAccess);
     if (directDatabase) {
-      risks.push(risk("controller-database-access", "high", `${controller.label} directly accesses the database`, "A controller method has a reads/writes edge to a table.", "Move database access into a service or repository layer.", controller));
+      const sites = directDatabase.metadata?.callSites;
+      const evidence = Array.isArray(sites) ? sites[0] : directDatabase.metadata?.evidence;
+      risks.push({ ...risk("controller-database-access", "high", `${controller.label} directly accesses the database`, "A controller method contains a database operation.", "Move database access into a service or repository layer.", controller),
+        metadata: { edgeId: directDatabase.id, evidence } });
     }
   }
 
   for (const route of graph.nodes.filter((node) => node.type === "route")) {
-    const handler = (outgoing.get(route.id) ?? []).find((edge) => edge.type === "handles")?.to;
-    if (!handler) continue;
-    const callsService = (outgoing.get(handler) ?? []).some((edge) => {
-      if (edge.type !== "calls") return false;
-      const target = nodes.get(edge.to);
-      if (target?.type === "service") return true;
-      const className = String(target?.metadata?.class ?? "");
-      return graph.nodes.some((node) => node.type === "service" && node.name === className);
-    });
-    if (!callsService) {
+    const handlers = (outgoing.get(route.id) ?? []).filter(edge => edge.type === "handles");
+    if (handlers.length === 1 && !reachesService(handlers[0].to)) {
       risks.push(risk("route-without-service", "low", `${route.label} has no detected service call`, "The route handler does not call a known service method.", "Confirm that business logic is delegated to a service layer.", route));
     }
   }
@@ -52,7 +73,8 @@ export function detectRisks(graph: ArchitectureGraph): ArchitectureRisk[] {
     if (!container.metadata?.resources) {
       risks.push(risk("missing-container-resources", "medium", `${container.label} has no detected resource policy`, "The Kubernetes container has no detected CPU or memory requests/limits.", "Define resource requests and limits for predictable scheduling and capacity planning.", container));
     }
-    if (!container.metadata?.readinessProbe || !container.metadata?.livenessProbe) {
+    const job = incoming.get(container.id)?.some(e => e.type === "contains" && nodes.get(e.from)?.metadata?.kind === "Job");
+    if (!job && !container.metadata?.initContainer && (!container.metadata?.readinessProbe || !container.metadata?.livenessProbe)) {
       risks.push(risk("missing-container-probes", "high", `${container.label} has incomplete health probes`, "The Kubernetes container is missing a readiness or liveness probe.", "Add both probes so traffic and restarts follow application health.", container));
     }
   }
@@ -66,13 +88,13 @@ export function detectRisks(graph: ArchitectureGraph): ArchitectureRisk[] {
   for (const migration of graph.nodes.filter((node) => node.type === "migration")) {
     const destructive = (outgoing.get(migration.id) ?? []).filter((edge) => edge.type === "drops");
     if (destructive.length) {
-      risks.push(risk("destructive-migration", "high", `${migration.label} contains destructive changes`, `The migration drops ${destructive.length} detected database structure(s).`, "Review rollback, backup, and zero-downtime compatibility before deployment.", migration));
+      risks.push(risk("destructive-migration", "high", `${migration.label} contains destructive changes`, `The migration drops ${destructive.length} detected database structure(s).`, "Review rollback, backup, and zero-downtime compatibility before deployment.", migration, destructive.length));
     }
   }
 
   for (const deployment of graph.nodes.filter((node) => node.type === "deployment" && node.metadata?.environment === "production" && node.framework === "kubernetes")) {
     if (typeof deployment.metadata?.replicas === "number" && deployment.metadata.replicas < 2) {
-      risks.push(risk("single-production-replica", "high", `${deployment.label} has one production replica`, "A single replica creates an availability gap during failure or rollout.", "Run at least two replicas when the workload and budget allow it.", deployment));
+      risks.push(risk("single-production-replica", "high", `${deployment.label} has ${deployment.metadata.replicas} production replica${deployment.metadata.replicas === 1 ? "" : "s"}`, "Fewer than two replicas can create an availability gap during failure or rollout.", "Run at least two replicas when the workload and budget allow it.", deployment, deployment.metadata.replicas));
     }
   }
 
@@ -94,8 +116,9 @@ export function detectRisks(graph: ArchitectureGraph): ArchitectureRisk[] {
   return risks;
 }
 
-function risk(type: string, severity: ArchitectureRisk["severity"], title: string, description: string, recommendation: string, node: GraphNode): ArchitectureRisk {
-  return { id: `risk:${type}:${node.id}`, type, severity, title, description, recommendation, nodeId: node.id, file: node.file };
+function risk(type: string, severity: ArchitectureRisk["severity"], title: string, description: string, recommendation: string, node: GraphNode, count?: number): ArchitectureRisk {
+  return { id: `risk:${type}:${node.id}`, type, severity, title, description, recommendation, nodeId: node.id, file: node.file,
+    ...(count === undefined ? {} : { metadata: { count } }) };
 }
 
 function groupEdges(edges: GraphEdge[], key: "from" | "to"): Map<string, GraphEdge[]> {
@@ -104,13 +127,14 @@ function groupEdges(edges: GraphEdge[], key: "from" | "to"): Map<string, GraphEd
   return result;
 }
 
-function walkTargets(start: string, graph: ArchitectureGraph, allowed: Set<GraphEdge["type"]>, depth: number): string[] {
+function walkTargets(start: string, outgoing: Map<string, GraphEdge[]>, allowed: Set<GraphEdge["type"]>, depth: number): string[] {
   const result = new Set<string>();
   let frontier = [start];
   for (let level = 0; level < depth; level += 1) {
     const next: string[] = [];
     for (const id of frontier) {
-      for (const edge of graph.edges.filter((item) => item.from === id && allowed.has(item.type))) {
+      for (const edge of outgoing.get(id) ?? []) {
+        if (!allowed.has(edge.type)) continue;
         if (!result.has(edge.to)) { result.add(edge.to); next.push(edge.to); }
       }
     }

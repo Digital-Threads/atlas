@@ -1,3 +1,4 @@
+import { readCatalog, readFlow } from "./fixtures/offline.mjs";
 import assert from "node:assert/strict";
 import { cp, mkdir, mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -7,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { GraphQuery, graphNodeTypes, loadGraph, scanFiles, scanProject } from "../dist/index.js";
+import { buildRequestIndex, GraphQuery, graphNodeTypes, loadGraph, requestFlow, scanFiles, scanProject } from "../dist/index.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const fixture = resolve(here, "fixtures/nest-app");
@@ -90,7 +91,8 @@ test("covers the complete NestJS MVP architecture surface", async () => {
   assert.ok(dto.metadata.fields[1].validators.includes("IsOptional"));
 
   const packageNode = query.getNode("package:root");
-  assert.equal(packageNode.metadata.scripts.start, "nest start");
+  assert.ok(packageNode.metadata.scriptNames.includes("start"));
+  assert.equal(packageNode.metadata.scripts, undefined);
   assert.ok(result.graph.edges.some((edge) => edge.from === "file:src/audit.service.ts" && edge.to === "library:@nestjs/typeorm" && edge.type === "imports"));
   assert.ok(result.graph.edges.some((edge) => edge.from === "module:AppModule" && edge.to === "middleware:LoggerMiddleware" && edge.type === "uses"));
   assert.ok(result.graph.edges.some((edge) => edge.from === "module:AppModule" && edge.to === "use_case:CreateUserUseCase" && edge.type === "provides"));
@@ -179,8 +181,8 @@ test("covers the complete NestJS MVP architecture surface", async () => {
   assert.match(query.getNode("module:AppModule").metadata.plainDescription, /Groups the parts of the application/);
   assert.match(query.getNode("service:UsersService").metadata.plainDescription, /operations and rules related to users/i);
   assert.match(query.getNode("function:src/main.ts:bootstrap").metadata.plainDescription, /Starts and configures the application/);
-  assert.match(query.getNode("route:DELETE:/api/users/:id").metadata.plainFlowDescription, /asks the system to remove a user/i);
-  assert.match(query.getNode("route:DELETE:/api/users/:id").metadata.plainFlowDescription, /reads the required data/i);
+  assert.doesNotMatch(query.getNode("route:DELETE:/api/users/:id").metadata.plainFlowDescription, /removes? a user|deletes? a user/i);
+  assert.match(query.getNode("route:DELETE:/api/users/:id").metadata.plainFlowDescription, /may read data/i);
   assert.match(query.getNode("message_topic:orders.created").metadata.plainAsyncFlowDescription, /sends|publishes/i);
   assert.match(query.getNode("queue:email-jobs").metadata.plainAsyncFlowDescription, /background work|queue/i);
 
@@ -209,7 +211,7 @@ test("covers the complete NestJS MVP architecture surface", async () => {
 
   const serialized = JSON.stringify(result.graph);
   assert.doesNotMatch(serialized, /secret-password|never-store-this-value|private\.example\.test|example-secret-must-never-appear|must-never-be-stored|another-value-that-must-never-be-stored/);
-  assert.equal(query.getNode("environment_variable:PUBLIC_APP_URL").metadata.exampleValue, "https://staging.example.test");
+  assert.equal(query.getNode("environment_variable:PUBLIC_APP_URL").metadata.exampleValue, undefined);
   assert.equal(query.getNode("environment_variable:JWT_SECRET").metadata.exampleValue, undefined);
   assert.equal(query.getNode("secret:atlas-api-secrets:production").metadata.valuesStored, false);
   const envFileNode = query.getNode("file:.env");
@@ -217,21 +219,22 @@ test("covers the complete NestJS MVP architecture surface", async () => {
   assert.equal(envFileNode.metadata.hash, undefined);
   assert.equal(envFileNode.metadata.size, undefined);
 
-  for (const path of ["graph.json", "metadata.json", "risks.json", "report.md", "viewer/index.html", "viewer/atlas-data.js", "viewer/support.js", "viewer/react.production.min.js", "viewer/react-dom.production.min.js", "viewer/graph.json"]) {
+  for (const path of ["graph.json", "metadata.json", "risks.json", "report.md", "viewer/index.html", "viewer/system.html", "viewer/flow.html", "viewer/flow-data.js", "viewer/method-data.js", "viewer/catalog-data.js", "viewer/flow.js", "viewer/flow.css", "viewer/graph.json"]) {
     assert.ok((await stat(resolve(project, ".atlas", path))).isFile(), `missing output ${path}`);
   }
   const report = await readFile(resolve(project, ".atlas/report.md"), "utf8");
   assert.match(report, /POST \/api\/users/);
-  assert.match(report, /Database Models and Tables/);
+  for (const heading of ["Models","Entities","Tables"]) assert.ok(report.includes("## " + heading + "\n"));
   assert.match(report, /Scheduled Jobs/);
   assert.match(report, /Runtime Environments/);
   assert.match(report, /ClickHouse/);
   assert.doesNotMatch(report, /never-store-this-value|private\.example\.test|must-never-be-stored|another-value-that-must-never-be-stored/);
 
   const viewerHtml = await readFile(resolve(project, ".atlas/viewer/index.html"), "utf8");
-  const viewerDataScript = await readFile(resolve(project, ".atlas/viewer/atlas-data.js"), "utf8");
-  const viewerData = JSON.parse(viewerDataScript.slice("window.__ATLAS_DATA__=".length, -2));
-  assert.equal(viewerData.project.name, result.graph.project.name);
+  const viewerData=await readCatalog(result.outputPath);
+  const viewerFlow=await readFlow(result.outputPath);
+  assert.equal(viewerFlow.project,result.graph.project.name);
+  assert.equal(viewerFlow.snapshot,viewerData.revision);
   assert.equal(viewerData.nodes.filter((node) => node.type === "processor").length, 1);
   assert.equal(viewerData.nodes.filter((node) => node.type === "use_case").length, 1);
   assert.equal(viewerData.nodes.filter((node) => node.type === "port").length, 2);
@@ -240,118 +243,26 @@ test("covers the complete NestJS MVP architecture surface", async () => {
   assert.ok(viewerData.nodes.some((node) => node.id === "environment:staging"));
   assert.ok(viewerData.nodes.some((node) => node.id === "environment:production"));
   assert.equal(viewerData.nodes.filter((node) => node.type === "risk").length, result.risks.length);
-  assert.ok(Object.keys(viewerData.flows).length > 0);
-  assert.ok(Object.keys(viewerData.asyncFlows).length > 0);
-  assert.ok(viewerData.mapEdges.some((edge) => edge.kind === "async"));
-  assert.ok(viewerData.mapEdges.some((edge) => edge.kind === "external"));
-  assert.ok(viewerData.mapEdges.some((edge) => edge.kind === "data" && [edge.from, edge.to].some((id) => id.startsWith("database:"))));
-  assert.ok(viewerData.mapEdges.some((edge) => [edge.from, edge.to].some((id) => /^(workflow|pipeline_job|container_image|deployment|container|infrastructure_service|ingress|environment):/.test(id))), "system map must retain delivery and runtime endpoints");
-  assert.ok(viewerData.mapEdges.every((edge) => edge.relation !== "has_column"));
-  assert.ok(viewerData.edges.some((edge) => edge.relation === "reads" && edge.kind === "data"));
-  assert.ok(viewerData.edges.some((edge) => edge.relation === "writes" && edge.kind === "data"));
-  assert.ok(viewerData.edges.some((edge) => edge.from === "adapter:CreateUserAdapter" && edge.to === "port:CreateUserPort" && edge.relation === "implements"));
-  assert.ok(viewerData.edges.some((edge) => edge.relation === "references" && edge.details?.relation));
+  assert.ok(viewerFlow.routes.length);
+  for (const type of ["publishes_to","delivers_to","connects_to","reads","writes","imports","deploys"]) {
+    assert.ok(viewerData.edges.some(edge=>edge.type===type),type);
+  }
+  assert.ok(viewerData.edges.some(e=>e.from==="adapter:CreateUserAdapter" && e.to==="port:CreateUserPort" && e.type==="implements"));
+  assert.ok(viewerData.edges.some(e=>e.type==="references" && e.reference));
   assert.ok(viewerData.nodes.some((node) => node.id === "table:dynamic_orders"));
   assert.ok(viewerData.nodes.some((node) => node.id === "column:dynamic_orders.customerId"));
   assert.ok(viewerData.nodes.some((node) => node.id === "index:dynamic_orders.idx_dynamic_orders_customer_id"));
   assert.equal(
-    JSON.stringify(viewerData.nodes.find((node) => node.id === "index:dynamic_orders.idx_dynamic_orders_customer_id")?.details?.columns),
+    JSON.stringify(viewerData.nodes.find((node) => node.id === "index:dynamic_orders.idx_dynamic_orders_customer_id")?.storage?.columns),
     '["customerId"]',
   );
   assert.ok(!viewerData.nodes.some((node) => node.id.includes("${tableName}") || node.id.includes("${columnName}")));
-  assert.ok(viewerData.nodes.filter((node) => node.type === "column").every((node) => !node.details?.plainDescriptionSource));
-  assert.ok(viewerData.edges.some((edge) => edge.from === "controller:UsersController" && edge.to === "method:UsersController.create" && edge.verb === "declares"));
-  assert.ok(viewerData.edges.some((edge) => edge.from === "route:POST:/api/users" && edge.to === "method:UsersController.create" && edge.verb === "handled by"));
-  assert.ok(viewerData.nodes.every((node) => typeof node.confidence === "number" && node.source));
-  assert.ok(viewerData.edges.every((edge) => typeof edge.confidence === "number" && edge.source));
-  assert.ok(Object.keys(viewerData.fileRoles).length > 0);
-  assert.equal(viewerData.domains.filter((domain) => !domain.light).length, Math.min(7, viewerData.domains.length));
-  assert.ok(viewerData.domains.every((domain) => domain.modules.length <= 3));
-  assert.ok(viewerData.domains.every((domain) => domain.allModules.length >= domain.modules.length));
-  assert.match(viewerHtml, /data-screen-label="Atlas app"/);
-  assert.match(viewerHtml, /data-screen-label="Details panel"/);
-  assert.match(viewerHtml, /How to read this map/);
-  assert.match(viewerHtml, /WHAT STARTS IT/);
-  assert.match(viewerHtml, /Technical graph/);
-  assert.match(viewerHtml, /Where it ends/);
-  assert.match(viewerHtml, /Search endpoint, function, service, table/);
-  assert.match(viewerHtml, /src="\.\/atlas-data\.js"/);
-  assert.match(viewerHtml, /src="\.\/react\.production\.min\.js"/);
-  assert.match(viewerHtml, /@keyframes atlasFade/);
-  assert.match(viewerHtml, /@keyframes atlasDash/);
-  assert.match(viewerHtml, /animation: atlasDash/);
-  assert.match(viewerHtml, /atlas-edge atlas-edge-async/);
-  assert.match(viewerHtml, /Pick connected async chains first/);
-  assert.match(viewerHtml, /const runtimeCols = 5/);
-  assert.match(viewerHtml, /const rootIds = new Set\(roots\.map/);
-  assert.match(viewerHtml, /slice\(0, 10\)/);
-  assert.match(viewerHtml, /consumerIds\.length < 14/);
-  assert.doesNotMatch(viewerHtml, /node\.type === 'method' && D\.edges\.some\(\(edge\) => roots\.some/);
-  assert.match(viewerHtml, /arr-data-read/);
-  assert.match(viewerHtml, /arr-data-write/);
-  assert.match(viewerHtml, /prefers-reduced-motion/);
-  assert.match(viewerHtml, /setPointerCapture/);
-  assert.match(viewerHtml, /if \(!this\._pan\.moved\) \{[\s\S]*setPointerCapture/);
-  assert.doesNotMatch(viewerHtml, /onPanStart:[\s\S]{0,700}setPointerCapture/);
-  assert.doesNotMatch(viewerHtml, /onWheel: \(e\) => \{ e\.preventDefault/);
-  assert.match(viewerHtml, /Math\.max\(vb\.w \/ Math\.max\(rect\.width, 1\), vb\.h \/ Math\.max\(rect\.height, 1\)\)/);
-  assert.match(viewerHtml, /Math\.hypot\(dx, dy\) < 3/);
-  assert.match(viewerHtml, /user-select: none; -webkit-user-select: none/);
-  assert.match(viewerHtml, /this\._suppressClick = true/);
-  assert.match(viewerHtml, /Showing \$\{visible\.length\} key items of \$\{items\.length\}/);
-  assert.match(viewerHtml, /const doms = allDoms\.slice\(0, domainFilter \? 1 : 9\)/);
-  assert.match(viewerHtml, /const runtimeTypes = \['broker', 'topic', 'queue', 'processor'\]/);
-  assert.match(viewerHtml, /edge\.kind === 'async'.*runtimeNodeIds/s);
-  assert.match(viewerHtml, /const directOwnerIds = new Set/);
-  assert.match(viewerHtml, /handledOperationIds\.size \? allOperationNodes\.filter/);
-  assert.match(viewerHtml, /\['method', 'service', 'provider', 'repository', 'guard', 'pipe', 'library', 'env'\]\.includes\(target\.type\)/);
-  assert.match(viewerHtml, /const focusedOps = new Set\(expandedOp \? \[expandedOp\] : \[\]\)/);
-  assert.match(viewerHtml, /hover: \{ nodeId: n\.id/);
-  assert.match(viewerHtml, /window\.addEventListener\('keydown', this\._onKeyDown\)/);
-  assert.match(viewerHtml, /onClick="\{\{ onCanvasClick \}\}"/);
-  assert.match(viewerHtml, /const clickId = this\.node\(e\.to\) \? e\.to/);
-  assert.match(viewerHtml, /this\.reveal\(clickId\)/);
-  assert.doesNotMatch(viewerHtml, /mod\.metrics\.routes/);
-  assert.match(viewerHtml, /No data structures detected/);
-  assert.match(viewerHtml, /Scheduled jobs/);
-  assert.match(viewerHtml, /Deployment/);
-  assert.match(viewerHtml, /Runtime Topology/);
-  assert.match(viewerHtml, /Environment Comparison/);
-  assert.match(viewerHtml, /Configuration Contract/);
-  assert.match(viewerHtml, /Database Schema/);
-  assert.match(viewerHtml, /COMPLETE CROSS-SCHEMA ERD/);
-  assert.match(viewerHtml, /ClickHouse Architecture/);
-  assert.match(viewerHtml, /Each row compares delivery, runtime and configuration evidence/);
-  assert.match(viewerHtml, /every detected table/);
-  assert.match(viewerHtml, /context stays visible/);
-  assert.match(viewerHtml, /choose one section to inspect/);
-  assert.match(viewerHtml, /Relations & Access/);
-  assert.match(viewerHtml, /Used by ·/);
-  assert.match(viewerHtml, /Development/);
-  assert.match(viewerHtml, /Staging/);
-  assert.match(viewerHtml, /Production/);
-  assert.match(viewerHtml, /sceneDataTable/);
-  assert.match(viewerHtml, /sceneDataErd/);
-  assert.match(viewerHtml, /sceneAsyncOverview/);
-  assert.match(viewerHtml, /sceneController/);
-  assert.match(viewerHtml, /sceneTrace/);
-  assert.match(viewerHtml, /Full trace/);
-  assert.match(viewerHtml, /Complete for the selected filters/);
-  assert.match(viewerHtml, /traceStructure/);
-  assert.match(viewerHtml, /Trace dependencies/);
-  assert.match(viewerHtml, /Inferred by/);
-  assert.match(viewerHtml, /Search endpoint, function, service, table/);
-  assert.match(viewerHtml, /IMPORTED BY/);
-  assert.match(viewerHtml, /ENTRY POINTS/);
-  assert.match(viewerHtml, /SERVICES & USE CASES/);
-  assert.match(viewerHtml, /No methods are expanded here/);
-  assert.match(viewerHtml, /sceneScheduleOverview/);
-  assert.match(viewerHtml, /sceneDeployment/);
-  assert.match(viewerHtml, /sceneRuntime/);
-  assert.match(viewerHtml, /sceneEnvironments/);
-  assert.match(viewerHtml, /sceneConfiguration/);
-  assert.doesNotMatch(viewerHtml, /<(?:svg|g|rect|foreignObject|text|line|path)\b[^>]*\s(?:viewBox|x|y|width|height|x1|y1|x2|y2|d|transform|opacity)="\{\{/i);
-  assert.doesNotMatch(viewerHtml, /shopcore|deleteUserItems|ItemsService/);
+  assert.ok(viewerData.edges.some(e=>e.from==="controller:UsersController" && e.to==="method:UsersController.create" && e.type==="has_method"));
+  assert.ok(viewerData.edges.some(e=>e.from==="route:POST:/api/users" && e.to==="method:UsersController.create" && e.type==="handles"));
+  assert.doesNotMatch(JSON.stringify(viewerData), /plainDescriptionSource|never-store-this-value|must-never-be-stored/);
+  assert.match(viewerHtml,/data-view="system"/);
+  assert.match(viewerHtml,/src="\.\/flow-data\.js"/);
+  assert.doesNotMatch(viewerHtml,/unsafe-eval|text\/x-dc|shopcore|deleteUserItems|ItemsService/);
   assert.doesNotMatch(viewerHtml, /<(?:script|link)[^>]+https?:\/\//);
 
   const cliScan = spawnSync(process.execPath, [cli, "scan", "--path", project], { encoding: "utf8" });
@@ -373,7 +284,7 @@ test("covers the complete NestJS MVP architecture surface", async () => {
     const indexResponse = await fetch(`http://127.0.0.1:${port}/`);
     assert.equal(indexResponse.status, 200);
     assert.match(indexResponse.headers.get("content-type") ?? "", /text\/html/);
-    assert.match(await indexResponse.text(), /data-screen-label="Atlas app"/);
+    assert.match(await indexResponse.text(), /data-view="system"/);
     const traversalResponse = await fetch(`http://127.0.0.1:${port}/%2e%2e/%2e%2e/package.json`);
     assert.notEqual(traversalResponse.status, 200);
   } finally {
@@ -385,7 +296,8 @@ test("covers the complete NestJS MVP architecture surface", async () => {
   await client.connect(transport);
   try {
     const tools = await client.listTools();
-    assert.equal(tools.tools.length, 19);
+    assert.equal(tools.tools.length, 20);
+    assert.ok(tools.tools.some(tool => tool.name === "atlas_get_impact"));
     for (const name of ["atlas_find_node", "atlas_get_node", "atlas_get_dependencies", "atlas_get_dependents", "atlas_find_path", "atlas_find_routes", "atlas_find_flow", "atlas_find_async_flows", "atlas_find_async_flow", "atlas_find_tables", "atlas_find_data_model", "atlas_get_table_profile", "atlas_find_migrations", "atlas_find_schedules", "atlas_find_delivery", "atlas_find_environments", "atlas_find_external_apis", "atlas_search", "atlas_project_summary"]) {
       assert.ok(tools.tools.some((tool) => tool.name === name), `missing MCP tool ${name}`);
     }
@@ -393,6 +305,13 @@ test("covers the complete NestJS MVP architecture surface", async () => {
     assert.match(JSON.stringify(routes), /POST \/api\/users/);
     const flow = await client.callTool({ name: "atlas_find_flow", arguments: { query: "POST /api/users" } });
     assert.match(JSON.stringify(flow), /PrismaService\.user\.create/);
+    const viewerIndex = JSON.parse((await readFile(resolve(project, ".atlas/viewer/flow-data.js"), "utf8"))
+      .slice("window.__ATLAS_FLOW__=".length, -2));
+    const expected = requestFlow(viewerIndex, "route:POST:/api/users");
+    assert.deepEqual(flow.structuredContent.request, JSON.parse(JSON.stringify(expected)));
+    const fromGraph = requestFlow(buildRequestIndex(await loadGraph(project)), "route:POST:/api/users");
+    assert.deepEqual(flow.structuredContent.request, JSON.parse(JSON.stringify(fromGraph)));
+    assert.deepEqual(expected.steps.slice(-3).map(s => s.evidence[0].lines[0]), [10, 11, 12]);
     const asyncFlows = await client.callTool({ name: "atlas_find_async_flows", arguments: {} });
     assert.match(JSON.stringify(asyncFlows), /orders\.created/);
     const asyncFlow = await client.callTool({ name: "atlas_find_async_flow", arguments: { query: "orders.created" } });
@@ -407,6 +326,15 @@ test("covers the complete NestJS MVP architecture surface", async () => {
     assert.match(JSON.stringify(dependents), /controller:UsersController/);
     const path = await client.callTool({ name: "atlas_find_path", arguments: { from: "route:POST:/api/users", to: "table:User" } });
     assert.match(JSON.stringify(path), /table:User/);
+    assert.equal(path.structuredContent.status,"found");
+    const queryPath = async options => (await client.callTool({name:"atlas_find_path", arguments:{
+      from:"table:User", to:"route:POST:/api/users",direction:"incoming",...options,
+    }})).structuredContent;
+    const reverse=await queryPath({maxDepth:null, categories:["calls","data"]});
+    assert.deepEqual(reverse.path.edges.map(e=>e.id),path.structuredContent.path.edges.map(e=>e.id).reverse());
+    assert.ok(reverse.reversed.length===4 && reverse.reversed.every(Boolean));
+    assert.equal((await queryPath({maxDepth:1})).status,"limit");
+    assert.equal((await queryPath({categories:["events"]})).status,"unreachable");
     const tables = await client.callTool({ name: "atlas_find_tables", arguments: {} });
     assert.match(JSON.stringify(tables), /table:User/);
     const externalApis = await client.callTool({ name: "atlas_find_external_apis", arguments: {} });

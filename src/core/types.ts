@@ -1,7 +1,7 @@
 export const graphNodeTypes = [
   "project", "folder", "file", "package", "module", "controller", "service",
-  "provider", "repository", "use_case", "port", "adapter", "entity", "dto", "method", "function", "route",
-  "guard", "pipe", "interceptor", "middleware", "decorator", "database",
+  "provider", "repository", "use_case", "port", "adapter", "entity", "dto", "method", "function", "route", "unresolved_operation",
+  "graphql_operation", "rpc_contract", "rpc_field", "guard", "pipe", "interceptor", "middleware", "decorator", "database",
   "table", "column", "model", "environment_variable", "external_api",
   "message_broker", "message_topic", "queue", "processor",
   "schema", "index", "constraint", "migration", "materialized_view",
@@ -74,7 +74,52 @@ export interface GraphStats {
   byEdgeType: Partial<Record<GraphEdgeType, number>>;
 }
 
+export interface WorkspaceLink {
+  id: string;
+  source: string;
+  destination?: string;
+  client: string;
+  protocol: "http" | "grpc" | "graphql" | "kafka" | "nats" | "bull" | "outbox";
+  outbox?: { store:string; groups:string[]; transport:string; cluster:string };
+  rewrite?: { from:string; to:string; path:string };
+  channel?: { id: string; cluster: string; group: string; replicas?: number; pattern: string };
+  operation: string;
+  entry?: string;
+  endpoint?: string;
+  candidates?: string[];
+  observations?:number;
+  status: "linked" | "unresolved" | "ambiguous" | "external" | "incompatible";
+  reason?: string;
+  caller: string;
+  handler?: string;
+  site: SourceLocation;
+  server?: SourceLocation;
+  contract?: SourceLocation & {
+    id: string; version?: string; installed?: string;
+    client?: SourceLocation & {version:string};
+    packageVersion?: string;
+    comparison?: "identical" | "different" | "unknown" | "client_only";
+  };
+}
+
+export interface WorkspaceSnapshot {
+  id: string;
+  environment: string;
+  revision: string;
+  projects: Array<{
+    id: string; role?: string; revision?: string; commit?: string; version?: string; available: boolean;
+    applications: string[]; files: number; routes: number;
+  }>;
+  links: WorkspaceLink[];
+  unmatchedRuntime?: Array<{from:string;to:string;type:GraphEdgeType;count:number}>;
+  packages: Array<{ consumer: string; provider: string; name: string; requested: string; version: string;
+    installed?: string; packageVersion?: string; fingerprint?:string; status: "match" | "mismatch" | "conflict" | "unknown"; resolved: number; candidates: number }>;
+  issues: string[];
+}
+
 export interface ArchitectureGraph {
+  formatVersion?: number;
+  workspace?: WorkspaceSnapshot;
   version: string;
   project: {
     name: string;
@@ -85,6 +130,7 @@ export interface ArchitectureGraph {
   nodes: GraphNode[];
   edges: GraphEdge[];
   stats: GraphStats;
+  unresolvedEdges?: Array<Pick<GraphEdge, "from" | "type" | "to" | "label"> & { missing: string[] }>;
 }
 
 export interface ScannedFile {
@@ -94,6 +140,7 @@ export interface ScannedFile {
   size: number;
   hash?: string;
   lastModified: string;
+  changedAtMs?: number;
 }
 
 export interface ScanMetadata {
@@ -110,10 +157,15 @@ export interface ScanMetadata {
   cacheHit?: boolean;
   inputFingerprint?: string;
   analysisCacheVersion?: number;
+  workspaceCacheVersion?: number;
+  workspaceEnvironment?:string;
+  linkInputs?:Record<string,string>;
+  reusedLinks?:number;
   viewerFingerprint?: string;
   runtimeEvents?: number;
   runtimeMergedAt?: string;
   runtimeFingerprint?: string;
+  staticFingerprint?: string;
   detectedStacks: DetectedStack[];
 }
 
@@ -156,6 +208,7 @@ export interface ScanProgress {
 }
 
 export interface ScanOptions {
+  ignore?: string[];
   projectPath: string;
   outputPath?: string;
   incremental?: boolean;
@@ -178,6 +231,9 @@ export interface RuntimeTraceNode {
 }
 
 export interface RuntimeTraceEvent {
+  schemaVersion?: 1;
+  workspaceRevision?: string;
+  label?: string;
   from: string;
   to: string;
   type: GraphEdgeType;

@@ -1,0 +1,13 @@
+.delivery {border:1px solid var(--line); border-radius:var(--card-radius); padding:12px; margin:14px 0}
+.delivery .select {width:100%; margin:0 0 8px; min-height:44px}
+.delivery-lane>div {position:relative; margin-top:14px}
+.delivery-lane>div+div:before {position:absolute; content:""; height:14px; border-left:2px dashed var(--card-line); left:18px; top:-14px}
+.delivery-lane .btn {width:100%; min-height:50px; text-align:left; border:1px solid var(--line); padding:8px 10px; background:var(--canvas)}
+.delivery-lane .btn[aria-pressed=true] {border-color:var(--card-path)}
+.delivery-lane .btn:disabled {opacity:1; color:var(--muted)}
+.delivery-lane span {flex:1; min-width:0}
+.delivery-lane .select {margin:4px 0 0}
+.delivery-step {display:flex; align-items:center; justify-content:space-between; margin:10px 0 2px; font-size:13px}
+.delivery-step .btn {height:44px; width:44px}
+.delivery .delivery-source {font-family:var(--mono); text-align:left; min-height:44px; padding:0}
+.lib-detail .delivery p {font-size:13px; color:var(--muted); margin:6px 0 0}
