@@ -1,14 +1,34 @@
 #!/usr/bin/env node
 import { access, readFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import { chooseProjects, russian } from "./select-projects.js";
 import { Command } from "commander";
 import { ATLAS_VERSION } from "../version.js";
 
 const program = new Command();
 program.name("atlas").description("Local architecture intelligence for NestJS projects").version(ATLAS_VERSION);
 
-program.command("workspace").description("Check explicitly selected repositories")
-  .command("check")
+const workspaceCommand=program.command("workspace").description("Check repositories and compare workspace reports");
+workspaceCommand.command("compare <before> <after>")
+  .description("Compare service links in two local Atlas output directories")
+  .option("--json","print a machine-readable comparison")
+  .action(async (before,after,{json})=>{
+    const {compareWorkspaceLinks,loadGraph}=await import("../index.js");
+    const read=async(path:string)=>{
+      const report=(await loadGraph(path,".")).workspace;
+      if(!report || !Array.isArray(report.links)) throw new Error("Expected a workspace report in "+path);
+      return report;
+    };
+    const diff=compareWorkspaceLinks(await read(before),await read(after));
+    if(json) return console.log(JSON.stringify(diff,null,2));
+    for(const s of [diff.before,diff.after]) console.log(s.id,s.environment,"· linked",s.linked,"of",s.total,"· external",s.external);
+    console.log("Changed",diff.changes.length,"· unchanged",diff.unchanged);
+    for(const change of diff.changes) {
+      const label=(v:typeof change.from)=>v ? [v.operation,v.status,v.reason,v.handler ?? v.destination,v.group].filter(Boolean).join(" ") : "—";
+      console.log(change.file+" L"+change.line,change.client,"·",label(change.from),"→",label(change.to));
+    }
+  });
+workspaceCommand.command("check")
   .description("Validate workspace membership and declared bindings without scanning or writing a graph")
   .requiredOption("--workspace <file>", "workspace YAML file")
   .option("--json", "print a machine-readable report")
@@ -53,7 +73,10 @@ program.hook("preAction", async (_root, command) => {
 });
 
 program.command("scan")
-  .description("Scan a local NestJS project and generate its architecture graph")
+  .description("Find local projects and generate an architecture graph")
+  .option("--all", "scan all discovered projects without a prompt")
+  .option("--projects <selection>", "scan project IDs or numbers, e.g. api,worker or 1,3-5")
+  .option("--single", "treat the input folder as one project")
   .option("--workspace <file>", "explicit workspace manifest")
   .option("-p, --path <path>", "project root", ".")
   .option("-o, --output <path>", "output directory relative to the project", ".atlas")
@@ -74,11 +97,26 @@ program.command("scan")
       debug: options.debug,
       onProgress: ({ message }: { message: string }) => console.log(message),
     };
+    if([options.workspace,options.all,options.single,options.projects!==undefined].filter(Boolean).length>1)
+      throw new Error("Choose only one of --workspace, --single, --all or --projects.");
+    const selection=options.workspace || options.single ? undefined : await chooseProjects(options);
+    if(selection)console.log((russian ? "Выбрано проектов и папок с кодом · " : "Projects and source directories selected · ")+selection.projects.length+(russian ? " из " : " of ")+selection.discovered);
     const result = options.workspace ? await scanWorkspace({ ...settings, workspace: options.workspace })
+      : selection ? await scanWorkspace({...settings,...selection})
       : await scanProject({ ...settings, projectPath: options.path });
     if (result.graph.workspace) {
-      const { links, issues, revision } = result.graph.workspace;
+      const { links, issues, revision, projects } = result.graph.workspace;
+      console.log((russian ? "Папки с файлами · " : "Directories with files · ")+projects.filter(p=>p.files>0).length+(russian ? " из " : " of ")+projects.length+
+        (russian ? " · с HTTP-маршрутами " : " · with HTTP routes ")+projects.filter(p=>p.routes>0).length);
+      if(options.workspace)console.log((russian ? "Состав задан в " : "Project list from ")+options.workspace+(russian ? ". Для поиска соседних проектов запустите atlas scan без --workspace." : ". Run atlas scan without --workspace to discover adjacent projects."));
       console.log("Workspace", revision.slice(0, 12), "· linked", links.filter(l => l.status === "linked").length, "of", links.length);
+      const pending=links.filter(l=>l.review && l.protocol==="http");
+      if (pending.length) {
+        const configs=pending.filter(l=>l.configuration).length;
+        console.log((russian ? "Проверить HTTP · адрес из кода " : "Review HTTP calls · host in code ")+(pending.length-configs)+
+          (russian ? " · из настроек " : " · from configuration ")+configs+
+          (russian ? " · Карта → Связи сервисов" : " · Map → Service links"));
+      }
       if (result.metadata.reusedLinks!==undefined) console.log("Service links reused:",result.metadata.reusedLinks);
       for (const issue of issues) console.warn(issue);
     }
@@ -88,8 +126,10 @@ program.command("scan")
     }
     console.log(`Risks detected: ${result.risks.length}`);
     console.log(`Viewer created: ${resolve(result.outputPath, "viewer", "index.html")}`);
-    console.log(`System overview: ${resolve(result.outputPath, "viewer", "system.html")}`);
-    console.log(`Request explorer: ${resolve(result.outputPath, "viewer", "flow.html")}`);
+    const output=resolve(result.outputPath);
+    const quoted=process.platform==="win32" ? '"'+output+'"' : "'"+output.replaceAll("'","'\\''")+"'";
+    const next="atlas open"+(output===resolve(".atlas") ? "" : " --output "+quoted);
+    console.log((russian ? "Открыть обзор проекта → " : "Open the project overview → ")+next);
     console.log("Done");
   });
 
@@ -104,7 +144,7 @@ async function checkViewerEntry(file:string) {
 
 program.command("open")
   .description("Open the generated static viewer")
-  .option("--flow", "open the request explorer")
+  .option("--flow", "open flow.html on the overview, then choose a request")
   .option("--system", "open the system overview")
   .option("--workspace <file>", "explicit workspace manifest")
   .option("-p, --path <path>", "project root", ".")
@@ -114,7 +154,15 @@ program.command("open")
     const file = resolve(path, output, "viewer", flow ? "flow.html" : system || workspace ? "system.html" : "index.html");
     await access(file);
     await checkViewerEntry(file);
-    await openBrowser(file);
+    try {
+      await openBrowser(file);
+    } catch (cause) {
+      throw new Error([
+        "Could not start a browser. Open the following local file manually:",
+        file,
+        "Or run atlas serve with the same project and output options and visit the printed URL.",
+      ].join("\n"), { cause });
+    }
     console.log(`Opened ${file}`);
   });
 
@@ -135,7 +183,12 @@ program.command("serve")
     await serveViewer(resolve(path, output, "viewer"), numericPort, entry);
     if (open) {
       const { openBrowser } = await import("../server/open-browser.js");
-      await openBrowser(`http://localhost:${numericPort}`);
+      const url = `http://localhost:${numericPort}`;
+      try {
+        await openBrowser(url);
+      } catch {
+        console.warn(`Could not start a browser. The viewer is running. Open ${url} manually.`);
+      }
     }
   });
 

@@ -17,7 +17,7 @@ export async function checkInfrastructure(browser,out) {
   try {
     for(const width of [1280,390,360,768,1024,1440]) {
       const local=width!==1024 && width!==1440;
-      const page=await browser.newPage({viewport:{width,height:width===360?800:width===768?1024:width>800?820:844},
+      const page=await browser.newPage({locale:"ru-RU",viewport:{width,height:width===360?800:width===768?1024:width>800?820:844},
         offline:local,reducedMotion:"reduce"});
       page.setDefaultTimeout(4500);
       const errors=[];
@@ -49,7 +49,14 @@ export async function checkInfrastructure(browser,out) {
         await snap("infra-route");
         await route.locator("button").nth(2).click();
         await page.locator(".ops-facts dd").getByText("3",{exact:true}).waitFor();
+        await page.getByText("Шаг 3 из 4").waitFor();
+        await page.locator(".ops-source").click();
+        await page.locator(".context-card .context-origin").getByText("Инфраструктура").waitFor();
+        await snap("infra-file");
         await page.reload();
+        await button("К ресурсу").click();
+        await page.getByText("Шаг 3 из 4").waitFor();
+        assert.equal(await environment.inputValue(),"production");
         await route.locator("button").nth(2).filter({hasText:"Deployment"}).waitFor();
         await route.locator("button").last().click();
         await page.locator(".ops-facts").getByText(/readinessProbe/).waitFor();
@@ -57,7 +64,7 @@ export async function checkInfrastructure(browser,out) {
         await page.locator(".ops-links button").filter({hasText:"atlas-api-secrets"}).click();
         await page.locator(".ops-keys").getByText("JWT_SECRET").waitFor();
         await snap("infra-secret");
-        await page.goBack();
+        await button("К ресурсу").click();
         await page.locator(".ops-facts").getByText(/readinessProbe/).waitFor();
         await environment.selectOption("preview");
         await page.getByText("В этом окружении нет объектов раздела.").waitFor();
@@ -79,8 +86,10 @@ export async function checkInfrastructure(browser,out) {
         assert.equal(await left.inputValue(),"production");
         await row.locator("button").first().click();
         await page.locator(".ops-facts dd").getByText("3",{exact:true}).waitFor();
-        await page.goBack();
+        await button("К сравнению").click();
         assert.equal(await page.getByLabel("Поиск в сравнении").inputValue(),"atlas-api");
+        await page.locator(".ops-compare-tools .clear-query").click();
+        assert.equal(await page.getByLabel("Поиск в сравнении").inputValue(),"");
         await mode("delivery","Сборка и CI");
         await environment.selectOption("");
         await pick("pipeline_job:.github:workflows:delivery.yml:deploy-production");
@@ -91,6 +100,8 @@ export async function checkInfrastructure(browser,out) {
         await pick("build_stage:Dockerfile:build");
         await page.locator(".ops-links .lib-row").filter({hasText:"dependencies"}).click();
         await page.locator(".data-title h2").getByText("dependencies").waitFor();
+        await button("К ресурсу").click();
+        await page.locator(".data-title h2").getByText("build").waitFor();
         await mode("schedules","Расписания");
         await page.getByLabel("Состояние расписания").selectOption("disabled");
         assert.equal(await page.locator(".data-list [data-id]").count(),1);
@@ -122,6 +133,16 @@ export async function checkInfrastructure(browser,out) {
           await page.setViewportSize({width:844,height:390});
           await snap("infra-rotation");
         }
+        if(width===360) {
+          const url=page.url().split("#")[0]+"#tab=infra";
+          await page.goto(url+"&mode=compare&env=production&to=production");
+          await button("Выбрать доступные окружения").click();
+          await page.locator(".ops-compare-row").first().waitFor();
+          await page.goto(url+"&env=removed");
+          await page.getByText("В этом окружении нет объектов раздела.").waitFor();
+          await button("Все окружения").click();
+          await page.locator(".data-list [data-id]").first().waitFor();
+        }
         assert.deepEqual(errors,[]);
         console.log("Infrastructure, environments, CI, schedule and code",width,local?"file":"HTTP","OK");
       } catch(error) {
@@ -152,7 +173,7 @@ async function checkScopes(browser) {
   }
   await writeFile(workspace,JSON.stringify({version:1,id:"shop",environment:"local",projects}));
   const {outputPath}=await scanWorkspace({workspace});
-  const page=await browser.newPage({offline:true,viewport:{width:360,height:800}});
+  const page=await browser.newPage({locale:"ru-RU",offline:true,viewport:{width:360,height:800}});
   page.setDefaultTimeout(4000);
   try {
     await page.goto(pathToFileURL(resolve(outputPath,"viewer/system.html")).href+"#tab=infra&env=production");

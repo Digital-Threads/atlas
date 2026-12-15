@@ -3,17 +3,19 @@ import { graphNodeTypes, type ArchitectureGraph, type GraphNode, type GraphNodeT
 type Scope = { project?: string; appId?: string };
 type Entry = Scope & { type: GraphNodeType };
 
-// Project IDs belong to workspace members. Only HTTP and GraphQL entries have application ownership.
+export function isOperation(type: GraphNodeType) {
+  return type === "route" || type === "graphql_operation" || type === "unresolved_operation";
+}
 export function nodeScope(node: GraphNode): Scope {
   const project = node.metadata?.projectId;
   const app = node.metadata?.app as { id?: unknown } | undefined;
   return { project: typeof project === "string" ? project : undefined,
-    appId: (node.type === "route" || node.type === "graphql_operation") && typeof app?.id === "string" ? app.id : undefined };
+    appId: isOperation(node.type) && typeof app?.id === "string" ? app.id : undefined };
 }
 
 export function inScope(node: Entry, scope: Scope) {
   return (!scope.project || node.project === scope.project) &&
-    (!scope.appId || (node.type !== "route" && node.type !== "graphql_operation") || (node.appId ?? "?") === scope.appId);
+    (!scope.appId || !isOperation(node.type) || (node.appId ?? "?") === scope.appId);
 }
 
 export function countByType(nodes: Iterable<Pick<Entry,"type">>) {

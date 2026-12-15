@@ -28,7 +28,7 @@ try {
       assert.ok(result.tests.some(t=>t.id===edge.from && t.execution==="unverified" &&
         t.evidence.some(site=>site.edgeId===edge.id && site.basis==="call" && site.line>0)));
     }
-    const page=await browser.newPage({offline:true,reducedMotion:"reduce",viewport:{width:390,height:844}});
+    const page=await browser.newPage({locale:"ru-RU",offline:true,reducedMotion:"reduce",viewport:{width:390,height:844}});
     page.setDefaultTimeout(8000);
     let errors=0;
     page.on("pageerror",()=>errors++);

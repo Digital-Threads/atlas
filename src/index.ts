@@ -1,14 +1,15 @@
 import { createHash } from "node:crypto";
-import { composeWorkspace, type WorkspaceOptions } from "./workspace/scan.js";
+import { composeWorkspace, type WorkspaceOptions, type SelectionOptions } from "./workspace/scan.js";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, relative, resolve } from "node:path";
 import { NestAdapter } from "./adapters/nest-adapter.js";
+import { payloadCollections } from "./adapters/payload.js";
 import { parseProto } from "./adapters/proto.js";
 import { ProjectAdapter } from "./adapters/project-adapter.js";
 import { enrichGraphDescriptions } from "./core/descriptions.js";
 import { GraphBuilder } from "./core/graph.js";
-import type { ArchitectureGraph, ArchitectureRisk, ScanMetadata, ScanOptions, ScanResult, ScannedFile } from "./core/types.js";
-import { detectStacks } from "./detector/stack-detector.js";
+import type { ArchitectureGraph, ArchitectureRisk, GrpcConstant, ScanMetadata, ScanOptions, ScanResult, ScannedFile } from "./core/types.js";
+import { detectStacks, NEST_CONFIDENCE_THRESHOLD } from "./detector/stack-detector.js";
 import { generateReport } from "./output/report.js";
 import { getViewerFingerprint, hasViewerFiles, writeOutputs } from "./output/writer.js";
 import { publish, withWriter } from "./output/publish.js";
@@ -20,6 +21,10 @@ export * from "./core/types.js";
 export { querySearch } from "./core/search.js";
 export { queryInventory, type InventoryOptions } from "./core/inventory.js";
 export * from "./core/request-flow.js";
+export * from "./core/transactions.js";
+export * from "./core/compare-links.js";
+export * from "./core/request-effects.js";
+export * from "./core/table-requests.js";
 export * from "./core/impact.js";
 export * from "./core/quality.js";
 export * from "./core/file-context.js";
@@ -30,7 +35,8 @@ export * from "./core/navigation.js";
 export {indexDatabase, tableAccess, type TableInfo, type TableLink, type TableAccess} from "./core/database.js";
 export { checkWorkspace, type WorkspaceCheck } from "./workspace/check.js";
 export { memberId, workspaceOutput, type WorkspaceOptions } from "./workspace/scan.js";
-export function scanWorkspace(options: WorkspaceOptions) {
+export { discoverProjects } from "./workspace/discover.js";
+export function scanWorkspace(options: WorkspaceOptions | SelectionOptions) {
   return composeWorkspace(options, scanProject, ANALYSIS_CACHE_VERSION);
 }
 export { enrichGraphDescriptions } from "./core/descriptions.js";
@@ -45,7 +51,7 @@ export { createNestRuntimeInterceptor, RuntimeTracer } from "./runtime/tracer.js
 export type { RuntimeTracerOptions } from "./runtime/tracer.js";
 export type { FileScanOptions, FileScanResult } from "./scanner/file-scanner.js";
 
-const ANALYSIS_CACHE_VERSION = 29;
+const ANALYSIS_CACHE_VERSION = 47;
 
 export async function scanProject(options: ScanOptions): Promise<ScanResult> {
   if (!(await stat(options.projectPath)).isDirectory()) throw new Error("Expected a project directory");
@@ -53,7 +59,7 @@ export async function scanProject(options: ScanOptions): Promise<ScanResult> {
   return withWriter(output,()=>scanMember(options));
 }
 
-async function scanMember(options: ScanOptions): Promise<ScanResult> {
+async function scanMember(options: ScanOptions & {grpcConstants?:GrpcConstant[]}): Promise<ScanResult> {
   const started = Date.now();
   const scanStartedAt = new Date(started).toISOString();
   const projectRoot = resolve(options.projectPath);
@@ -62,14 +68,34 @@ async function scanMember(options: ScanOptions): Promise<ScanResult> {
   const ignoredPaths = relativeOutput && relativeOutput !== "." && !relativeOutput.startsWith("../") ? [relativeOutput] : [];
   options.onProgress?.({ stage: "scan_files", message: "Scanning files..." });
   const fileScan = await scanFiles(projectRoot, {
-    ignoredPaths, ignore: options.ignore,
+    ignoredPaths, ignore: options.ignore, discoveryRoot:options.discoveryRoot,
     cachePath: resolve(outputPath, "cache", "files.json"),
     useCache: options.incremental !== false,
   });
   const packageFile = fileScan.files.find(f => f.path === "package.json");
   const packageJson = packageFile && await readJson(packageFile.absolutePath);
   const projectName = String(packageJson?.name ?? basename(projectRoot));
-  const inputFingerprint = fingerprintFiles(fileScan.files, options.ignore);
+  function describeStack(stacks: ScanMetadata["detectedStacks"], cached = false) {
+    const nest = stacks.find(stack => stack.name === "nestjs");
+    const skipped = nest && nest.confidence < NEST_CONFIDENCE_THRESHOLD;
+    const nested = !packageFile && !nest && fileScan.files.some(file => /^[^/]+\/(package|nest-cli)\.json$/.test(file.path));
+    if (skipped || nested) {
+      const reason = nest ? `confidence ${nest.confidence} below ${NEST_CONFIDENCE_THRESHOLD}` : "nested projects found";
+      options.onProgress?.({
+        stage: "detect_stack",
+        message: `Warning: NestJS analysis skipped (${reason}). This graph omits NestJS request paths. ` +
+          "Run atlas scan --path <service-root> or atlas scan --workspace atlas.workspace.yaml for multiple services.",
+      });
+    } else if (!cached) {
+      options.onProgress?.({
+        stage: "detect_stack",
+        message: nest
+          ? `NestJS detected with confidence ${nest.confidence}`
+          : "No supported framework detected. Generating a basic project graph.",
+      });
+    }
+  }
+  const inputFingerprint = fingerprintFiles(fileScan.files, options.ignore, options.grpcConstants);
   const viewerFingerprint = await getViewerFingerprint();
   options.onProgress?.({
     stage: "scan_files",
@@ -78,6 +104,7 @@ async function scanMember(options: ScanOptions): Promise<ScanResult> {
   if (options.incremental !== false) {
     const cached = await loadCachedAnalysis(outputPath, inputFingerprint);
     if (cached && cached.metadata.projectRoot === projectRoot && cached.graph.project.root === projectRoot) {
+      describeStack(cached.metadata.detectedStacks, true);
       const finished = Date.now();
       const metadata: ScanMetadata = {
         ...cached.metadata,
@@ -105,13 +132,7 @@ async function scanMember(options: ScanOptions): Promise<ScanResult> {
   }
   options.onProgress?.({ stage: "detect_stack", message: "Detecting project stack..." });
   const detectedStacks = await detectStacks(projectRoot, fileScan.files);
-  const nestStack = detectedStacks.find((stack) => stack.name === "nestjs");
-  options.onProgress?.({
-    stage: "detect_stack",
-    message: nestStack
-      ? `NestJS detected with confidence ${nestStack.confidence}`
-      : "No supported framework detected. Generating a basic project graph.",
-  });
+  describeStack(detectedStacks);
   const builder = new GraphBuilder();
 
   builder.addNode({ id: "project:root", type: "project", label: projectName, name: projectName, file: ".", source: "config", confidence: 1, metadata: { root: projectRoot } });
@@ -142,7 +163,14 @@ async function scanMember(options: ScanOptions): Promise<ScanResult> {
     }
     return pending;
   };
-  const adapterContext = { projectRoot, files: fileScan.files, detectedStacks, readFile: readScannedFile, debug: options.debug };
+  const packages=new Set(["dependencies","devDependencies","peerDependencies","optionalDependencies"].flatMap(field=>
+    Object.keys(packageJson?.[field] ?? {})));
+  const adapterContext = { projectRoot, packages, grpcConstants:options.grpcConstants, files: fileScan.files, detectedStacks, readFile: readScannedFile, debug: options.debug };
+  const collections=await payloadCollections(adapterContext);
+  if(collections.length) {
+    const root=builder.nodes.get("project:root")!;
+    builder.addNode({...root,metadata:{...root.metadata,collections}});
+  }
   const adapters = [new NestAdapter(), new ProjectAdapter()];
   const detections = await Promise.all(adapters.map((adapter) => adapter.detect(adapterContext)));
   const activeAdapters = adapters.filter((_, index) => detections[index].detected);

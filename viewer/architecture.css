@@ -14,6 +14,7 @@
 .topo-node svg,.topo-chart .selected .topo-node div {color:var(--accent)}
 .topo-chart .guess .topo-node :is(div,svg) {color:var(--inference)}
 .topo-chart .react-flow__node.atlas-core {color:var(--on-chrome); background:var(--chrome); border-color:var(--chrome)}
+.atlas-core .topo-node {background:var(--chrome);border-radius:inherit;color:var(--on-chrome)}
 .atlas-core .topo-node div,.atlas-core .topo-node svg,.topo-chart .atlas-core.selected .topo-node div {color:var(--brand)}
 .topo-panel {padding:22px 18px 32px; border-left:1px solid var(--line); overflow:auto; scrollbar-width:thin; overscroll-behavior:contain}
 .topo-context>div {display:flex; align-items:center; gap:8px; font-size:13px; color:var(--muted)}

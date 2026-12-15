@@ -1,3 +1,4 @@
+import { gzipSync } from "node:zlib";
 import { createHash } from "node:crypto";
 import { hasProjectPreviews, previewFiles, writePreviews } from "./methods.js";
 import { publish } from "./publish.js";
@@ -74,15 +75,23 @@ async function writeViewer(viewer: string, graph: ArchitectureGraph) {
     objects.owners = owners;
   }
   const catalog = JSON.stringify(objects).replaceAll("<", "\\u003c");
+  // Keep the plain projection readable by older tools. Overwrite any previous
+  // compact copy even if the new export has shrunk below the threshold.
+  const packed=catalog.length>=4*1024*1024;
+  const compact=packed ? 'document.currentScript.packed="'+gzipSync(catalog,{level:3}).toString("base64")+'";\n' :
+    "/* Small catalog. Use catalog-data.js. */\n";
   const writes = await Promise.allSettled([
+    writeFile(resolve(viewer,"catalog-fast.js"),compact),
     writePreviews(viewer,graph,index,objects.previewFiles),
     writeFile(resolve(viewer, "catalog-data.js"), "window.__ATLAS_CATALOG__=JSON.parse(" + JSON.stringify(catalog) + ");\n"),
     writeFile(resolve(viewer, "flow-data.js"), "window.__ATLAS_FLOW__=" + data + ";\n"),
     ...Object.entries(files).map(async ([name, source]) => {
       const target = resolve(viewer, name);
-      if (name === "system.html" || name === "index.html") {
-        const html = await readFile(source, "utf8");
-        return writeFile(target, html.replace("<body>", '<body data-view="system">').replaceAll("Путь запроса", "Обзор системы"));
+      if (name.endsWith(".html")) {
+        const system=name!=="flow.html";
+        const html=await readFile(source,"utf8");
+        const body="<body"+(system ? ' data-view="system"' : "")+(packed ? " data-fast-catalog" : "")+">";
+        return writeFile(target,(system ? html.replaceAll("Request explorer","System overview") : html).replace("<body>",body));
       }
       return copyFile(source, target);
     }),

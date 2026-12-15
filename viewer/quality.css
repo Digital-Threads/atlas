@@ -35,3 +35,32 @@
   .risk-actions .btn {flex:1; font-size:14px; padding:0 5px}
   .risk-links .btn {min-height:44px}
 }
+
+.risk-cycle {display:grid;gap:5px;margin-top:10px;overflow-wrap:anywhere;font-size:14px}
+.risk-card .risk-subtitle {color:var(--muted);font-size:13px}
+.risk-card .risk-metric {margin-top:6px;color:var(--ink)}
+.risk-card .risk-target,.risk-card .cycle-file {margin:10px 0 0;font-size:14px}
+.risk-card .risk-target>span {min-width:0}
+.risk-target .risk-open {display:flex;align-items:center;gap:3px;flex:none;font-size:13px;color:var(--accent)}
+.risk-card .risk-source {min-width:0;max-width:100%;font-family:var(--font);font-size:13px}
+.risk-card .risk-cycle {list-style:none;padding:0;margin:14px 0 0;gap:0}
+.risk-cycle li {position:relative;min-width:0}
+.risk-cycle li+li {padding-top:10px}
+.risk-cycle li+li:before {content:"";position:absolute;top:0;left:25px;width:2px;height:10px;background:var(--card-line)}
+.risk-cycle .btn {display:grid;grid-template-columns:26px minmax(0,1fr) 18px;text-align:left;align-items:center;gap:11px;
+  width:100%;background:var(--canvas);border:1px solid var(--line);padding:9px 12px;margin:0}
+.risk-cycle .btn:hover:not(:disabled) {border-color:var(--accent)}
+.risk-cycle .btn strong {display:block;font:600 14px/1.35 var(--font)}
+.risk-cycle .btn small {line-height:1.35;margin-top:2px}
+.risk-cycle .btn small:first-child {color:var(--accent-text);margin:0 0 2px}
+.risk-cycle .btn>svg {color:var(--muted)}
+.cycle-index {display:grid;place-content:center;min-height:26px;background:var(--active);color:var(--accent-text);
+  border-radius:var(--button-radius);font-weight:700;font-variant-numeric:tabular-nums}
+.risk-cycle li:last-child .btn {background:var(--card-active);border-color:var(--card-line)}
+.risk-empty p {margin-bottom:8px}
+@media(max-width:540px) {
+  .risk-card .risk-target:not(.risk-cycle .btn) {display:grid;justify-content:stretch}
+  .risk-cycle .btn {padding:8px;gap:6px}
+  .risk-cycle li+li:before {left:21px}
+  .risk-card .risk-source {font-size:13px}
+}

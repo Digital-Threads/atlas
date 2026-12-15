@@ -1,3 +1,4 @@
+import { msg } from "./i18n";
 import { useMemo, useState } from "react";
 import type { TableInfo } from "../src/core/database";
 import { Button, Dialog, IconButton, Select } from "./ui";
@@ -5,7 +6,7 @@ import { Icon } from "./icon";
 
 export const qualified=(t:TableInfo)=>[t.schema,t.name].filter(Boolean).join(".");
 const sourceLabel=(name:string|undefined)=>name==="SQL database"?"SQL":name;
-export const origin=(t:TableInfo)=>[t.item.project,sourceLabel(t.database),t.schema].filter(Boolean).join(" · ") || "Источник не указан";
+export const origin=(t:TableInfo)=>[t.item.project,sourceLabel(t.database),t.schema].filter(Boolean).join(" · ") || msg("Источник не указан");
 export const spokenTable=(t:TableInfo)=>[qualified(t),t.item.project,sourceLabel(t.database)].filter(Boolean).join(" · ");
 const unique=(values:(string|undefined)[])=>[...new Set(values.filter((v):v is string=>!!v))].sort();
 
@@ -35,7 +36,7 @@ export function TablePicker({tables,project,close,onPick}:{
     return [...exact,...partial,...byField];
   },[tables,term,scope,database,schema]);
   const pick=(t:TableInfo)=>onPick(t,scope||undefined);
-  return <Dialog title="Таблицы" close={close} className="point-search db-picker">
+  return <Dialog title={msg("Таблицы")} close={close} className="point-search db-picker">
     <div className="point-box" onKeyDown={e=>{
       if(!["ArrowDown","ArrowUp"].includes(e.key) || e.target instanceof HTMLSelectElement) return;
       const choices=[...e.currentTarget.querySelectorAll<HTMLElement>("input, .point-list button")];
@@ -44,10 +45,10 @@ export function TablePicker({tables,project,close,onPick}:{
       e.preventDefault();
       choices[i+(e.key==="ArrowDown"?1:-1)]?.focus();
     }}>
-      <div className="point-row"><h2>Таблицы</h2><small role="status">{results.length} из {tables.length}
+      <div className="point-row"><h2>{msg("Таблицы")}</h2><small role="status">{results.length}{" "+msg("из")+" "}{tables.length}
         {term && results.length===1 && <span className="sr-only">. {spokenTable(results[0])}</span>}</small>
-        <IconButton name="close" label="Закрыть каталог" onClick={close}/></div>
-      <label><Icon name="search"/><input data-initial-focus type="search" placeholder="Таблица, модель или поле" aria-label="Найти таблицу"
+        <IconButton name="close" label={msg("Закрыть каталог")} onClick={close}/></div>
+      <label><Icon name="search"/><input data-initial-focus type="search" placeholder={msg("Таблица, модель или поле")} aria-label={msg("Найти таблицу")}
         value={text} onChange={e=>{setText(e.target.value);setLimit(40);}} onKeyDown={e=>{
           if(e.key!=="Enter" || e.nativeEvent.isComposing) return;
           e.preventDefault();
@@ -55,29 +56,28 @@ export function TablePicker({tables,project,close,onPick}:{
           else e.currentTarget.closest(".point-box")?.querySelector<HTMLButtonElement>(".point-list button")?.focus();
         }}/></label>
       <div className="db-filters">
-        {!!projects.length && <Select label="Проект таблицы" value={scope} onChange={e=>{
+        {!!projects.length && <Select label={msg("Проект таблицы")} value={scope} onChange={e=>{
           setScope(e.target.value);setDatabase("");setSchema("");setLimit(40);
         }}>
-          <option value="">Все проекты</option>{projects.map(v=><option key={v}>{v}</option>)}
+          <option value="">{msg("Все проекты")}</option>{projects.map(v=><option key={v}>{v}</option>)}
         </Select>}
-        <Select label="Источник таблицы" value={database} onChange={e=>{setDatabase(e.target.value);setSchema("");setLimit(40);}}>
-          <option value="">Все источники</option>{sources.map(v=><option key={v} value={v}>{sourceLabel(v)}</option>)}
+        <Select label={msg("Источник таблицы")} value={database} onChange={e=>{setDatabase(e.target.value);setSchema("");setLimit(40);}}>
+          <option value="">{msg("Все источники")}</option>{sources.map(v=><option key={v} value={v}>{sourceLabel(v)}</option>)}
         </Select>
-        <Select label="Схема таблицы" value={schema} onChange={e=>{setSchema(e.target.value);setLimit(40);}}>
-          <option value="">Все схемы</option>{schemas.map(v=><option key={v}>{v}</option>)}
+        <Select label={msg("Схема таблицы")} value={schema} onChange={e=>{setSchema(e.target.value);setLimit(40);}}>
+          <option value="">{msg("Все схемы")}</option>{schemas.map(v=><option key={v}>{v}</option>)}
         </Select>
       </div>
       <div className="point-list" key={JSON.stringify([scope,database,schema,text])}>
-        {!results.length && <Button variant="link" onClick={()=>{setScope("");setDatabase("");setSchema("");setText("");setLimit(40);}}>
-          Ничего не найдено · Сбросить</Button>}
+        {!results.length && <Button variant="link" onClick={()=>{setScope("");setDatabase("");setSchema("");setText("");setLimit(40);}}>{msg("Ничего не найдено · Сбросить")}</Button>}
         {results.slice(0,limit).map(t=>{
           const match=term && t.columns.find(c=>[c.name,c.property].some(v=>v?.toLowerCase().includes(term)));
           return <Button key={t.item.id} className="lib-row" onClick={()=>pick(t)}>
             <Icon name="read"/><span>{t.name}<small>{origin(t)}{t.model && t.model!==t.name && " · "+t.model}
-              {match && " · "+match.name}</small></span><small>Полей · {t.columns.length}</small><Icon name="right"/>
+              {match && " · "+match.name}</small></span><small>{msg("Полей ·")+" "}{t.columns.length}</small><Icon name="right"/>
           </Button>;
         })}
-        {results.length>limit && <Button variant="link" onClick={()=>setLimit(limit+40)}>Ещё таблицы</Button>}
+        {results.length>limit && <Button variant="link" onClick={()=>setLimit(limit+40)}>{msg("Ещё таблицы")}</Button>}
       </div>
     </div>
   </Dialog>;

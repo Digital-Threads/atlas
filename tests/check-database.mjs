@@ -13,7 +13,7 @@ export async function checkDatabase(browser,out,single,empty) {
   try {
     for(const width of [1280,390,360,768,1024,1440]) {
       const file=width<1000 || width===1280;
-      const page=await browser.newPage({viewport:{width,height:width<760?844:width===768?1024:720},offline:file,reducedMotion:"reduce"});
+      const page=await browser.newPage({locale:"ru-RU",viewport:{width,height:width<760?844:width===768?1024:720},offline:file,reducedMotion:"reduce"});
       page.setDefaultTimeout(4000);
       const errors=[];
       page.on("request",r=>{if(!r.url().startsWith(host) && !r.url().startsWith("file:"))errors.push("external request");});
@@ -75,7 +75,25 @@ export async function checkDatabase(browser,out,single,empty) {
         await panel.getByText("profiles_display_name_check",{exact:false}).first().waitFor();
         await table("table:User");
         await heading("User");
-        await button("Код").click();
+        await button("Кто читает и меняет данные").click();
+        const requests=panel.locator(".table-requests");
+        const results=requests.locator(".access-results");
+        await requests.getByRole("button",{name:/Чтение · 7/}).waitFor();
+        await results.getByRole("button",{name:/DELETE/}).click();
+        await page.locator('.source .line.current[data-line="16"]').filter({hasText:"findMany"}).waitFor();
+        await page.goBack();
+        const write=requests.getByRole("button",{name:/Запись · 1/});
+        await write.click();
+        await results.getByRole("button",{name:/POST/}).press("Enter");
+        await page.locator('.source .line.current[data-line="12"]').filter({hasText:"user.create"}).waitFor();
+        await button("Открыть таблицу User").click();
+        await write.waitFor();
+        assert.equal(await write.getAttribute("aria-pressed"),"true");
+        await page.goBack();
+        await page.locator('.source .line.current[data-line="12"]').waitFor();
+        await page.goBack();
+        await write.waitFor();
+        assert.equal(await write.getAttribute("aria-pressed"),"true");
         await panel.getByText("src/users.service.ts · L12").waitFor();
         await snap("erd-code");
         await panel.getByText("src/users.service.ts · L12").click();
@@ -109,6 +127,9 @@ export async function checkDatabase(browser,out,single,empty) {
         await table("bulk.t179");
         await heading("t179");
         await panel.getByText(/не найдены/).waitFor();
+        await button("Код").click();
+        await requests.getByText(/нет перехода/).waitFor();
+        assert.equal(await results.count(),0);
         await table("author_id");
         await heading("posts");
         await visible();
@@ -125,6 +146,10 @@ export async function checkDatabase(browser,out,single,empty) {
         await panel.getByText("В модели · author").waitFor();
         await button("Ключи").click();
         await panel.getByText(/by_author/).waitFor();
+        await button("Уменьшить схему").click();
+        await button("Вернуть масштаб схемы").filter({hasText:"80%"}).waitFor();
+        await button("Вернуть масштаб схемы").click();
+        await button("Вернуть масштаб схемы").filter({hasText:"100%"}).waitFor();
         await button("Увеличить схему").click();
         await button("Вернуть масштаб схемы").filter({hasText:"120%"}).waitFor();
         await button("Вся связь").click();

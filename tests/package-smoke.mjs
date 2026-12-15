@@ -70,9 +70,14 @@ assert.equal(await readFile(theme,"utf8"),"/* user theme */");
 assert.ok((await readFile(resolve(output,"viewer/flow.css"),"utf8")).length>0);
 const browser = await chromium.launch({executablePath:process.env.ATLAS_CHROMIUM_PATH});
 try {
-  const page = await browser.newPage({offline:true,viewport:{width:390,height:844}});
+  const page = await browser.newPage({locale:"ru-RU",offline:true,viewport:{width:390,height:844}});
   page.setDefaultTimeout(5000);
-  await page.goto(pathToFileURL(resolve(output,"viewer/system.html")).href);
+  for (const entry of ["index.html","flow.html","system.html"]) {
+    const url=pathToFileURL(resolve(output,"viewer",entry)).href;
+    await page.goto(url+(entry==="flow.html"?"#route=missing":""));
+    await page.locator(".dashboard .lib-stats").waitFor();
+    assert.equal(await page.locator(".steps,dialog[open]").count(),0);
+  }
   await page.getByRole("button",{name:"Открыть путь · GET /pages"}).click();
   await page.getByText("Наблюдений связи при выполнении · 3").waitFor();
   await page.locator(".line.current[data-line='6']").waitFor();
@@ -97,7 +102,7 @@ try {
     await page.locator(".line.current[data-line='6']").waitFor();
     await page.goto(pathToFileURL(resolve(demo,"project/flow.html")).href);
     await page.locator(".search").click();
-    await page.getByRole("searchbox").fill("POST /api/users");
+    await page.getByRole("searchbox",{name:"Найти маршрут"}).fill("POST /api/users");
     await page.keyboard.press("Enter");
     await page.locator(".steps button").last().click();
     await page.locator(".line.current[data-line='12']").waitFor();
@@ -110,7 +115,7 @@ try {
     await page.locator(".lib-code .highlight").filter({hasText:"api.example.com"}).waitFor();
     await page.goto(pathToFileURL(resolve(demo,"branches/flow.html")).href);
     await page.locator(".search").click();
-    await page.getByRole("searchbox").fill("GET /work/submit");
+    await page.getByRole("searchbox",{name:"Найти маршрут"}).fill("GET /work/submit");
     await page.keyboard.press("Enter");
     await page.locator(".steps button").nth(3).click();
     await page.locator(".branch-note").filter({hasText:"L13"}).waitFor();

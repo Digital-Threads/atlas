@@ -25,7 +25,7 @@ export async function checkFiles(page,base,width,out) {
   await page.goBack();
   await button("Входы 8").click();
   await panel.getByText("POST /api/users",{exact:false}).click();
-  await button("Открыть путь").waitFor();
+  await button("Разобрать запрос").waitFor();
   await page.goBack();
   await button("Импорты 6").click();
   await panel.getByText(/users.service.spec.ts/).first().waitFor();

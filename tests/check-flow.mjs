@@ -33,10 +33,14 @@ export async function checkFlow({ page, width, path, source, t }) {
   };
 
   await button("Поиск маршрута").waitFor();
+  assert.equal(await page.locator("nav .route, .steps, dialog[open]").count(),0);
+  await page.locator(".dashboard .lib-stats").waitFor();
   assert.equal(await page.evaluate(() => window.__ATLAS_FLOW__.project), "atlas-nest-fixture");
   const ready = Math.round(performance.now() - t);
   await page.keyboard.press("Control+k");
-  await page.getByRole("searchbox").fill("POST /api/users");
+  assert.ok(await page.getByRole("searchbox",{name:"Поиск по системе"}).evaluate(el=>el===document.activeElement));
+  await button("Поиск маршрута").click();
+  await page.getByRole("searchbox",{name:"Найти маршрут"}).fill("POST /api/users");
   await page.keyboard.press("Enter");
   await steps.nth(3).click();
   await line(10);
@@ -71,7 +75,27 @@ export async function checkFlow({ page, width, path, source, t }) {
   await page.keyboard.press("ArrowUp");
   await line(10);
   if (mobile) await button("Карта").click();
+  await page.waitForFunction(()=>{
+    const box=document.querySelector(".surface").getBoundingClientRect();
+    const cards=[...document.querySelectorAll(".surface .react-flow__node")];
+    return cards.length===6 && cards.every(el=>{
+      const rect=el.getBoundingClientRect();
+      return rect.width>0 && rect.left>=box.left && rect.right<=box.right && rect.top>=box.top && rect.bottom<=box.bottom;
+    });
+  });
+  await button("Исходный масштаб").click();
   await verifyMap();
+  await button("Уменьшить").click();
+  await button("Исходный масштаб").filter({hasText:"80%"}).waitFor();
+  await button("Вся цепочка").click();
+  await page.waitForFunction(()=>{
+    const box=document.querySelector(".surface").getBoundingClientRect();
+    return [...document.querySelectorAll(".surface .react-flow__node")].every(el=>{
+      const r=el.getBoundingClientRect();
+      return r.left>=box.left && r.right<=box.right && r.top>=box.top && r.bottom<=box.bottom;
+    });
+  });
+  await button("Исходный масштаб").click();
   await button("Увеличить").click();
   await verifyMap(1.2);
   await button("Увеличить").click();

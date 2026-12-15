@@ -23,6 +23,7 @@ export async function checkAppearance(page, path, width, viewer) {
   await page.reload();
   await page.locator(".current[data-line='10']").waitFor();
   if (width <= 760) await button("Карта").click();
+  await button("Исходный масштаб").click();
   await button("Увеличить").click();
   await page.getByText("120%", { exact: true }).waitFor();
   if (width <= 760) {

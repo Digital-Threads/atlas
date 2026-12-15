@@ -1,0 +1,239 @@
+import { msg, locale } from "./i18n";
+import { callSite, serviceTitle, involvesProject } from "./topology";
+import { RequestPreview } from "./request-preview";
+import type { RequestIndex } from "../src/core/request-flow";
+import { useMemo, useRef, useState } from "react";
+import type { CatalogIndex, Item } from "../src/core/impact";
+import type { WorkspaceSnapshot, WorkspaceLink } from "../src/core/types";
+import type { Page } from "./catalog";
+import { Icon } from "./icon";
+import { Button, SearchField } from "./ui";
+import { declaredModule, statuses } from "./labels";
+import "./project-map.css";
+
+type Move=(page:Page,replace?:boolean)=>void;
+const categories=[
+  ["route","HTTP","flows"],["graphql_operation","GraphQL","flows"],["rpc_contract",msg("Контракты gRPC"),"flows"],
+  ["queue",msg("Очереди"),"flows"],["message_topic",msg("События"),"flows"],["scheduled_job",msg("Расписания"),"flows"],
+  ["table",msg("Таблицы"),"data"],["controller",msg("Контроллеры"),"code"],["service",msg("Сервисы"),"code"],
+  ["module",msg("Модули"),"modules"],["deployment",msg("Развёртывания"),"infra"],["workflow",msg("Процессы CI"),"infra"],
+  ["file",msg("Файлы"),"code"],
+] as const;
+const lanes=[
+  [msg("HTTP и GraphQL"),"handler"],[msg("Контракты и сообщения"),"publish"],[msg("Хранение данных"),"read"],
+  [msg("Остальные проекты"),"folder"],[msg("Недоступны"),"warn"],
+] as const;
+
+function inventory(ws:WorkspaceSnapshot,catalog:CatalogIndex) {
+  const groups=new Map(ws.projects.map(p=>[p.id,new Map<string,Item[]>()]));
+  for(const node of catalog.nodes.values()){
+    const group=node.project && groups.get(node.project);
+    if(!group || (node.type==="module" && !declaredModule(node)))continue;
+    let list=group.get(node.type);
+    if(!list)group.set(node.type,list=[]);
+    list.push(node);
+  }
+  return ws.projects.map(p=>{
+    const group=groups.get(p.id)!;
+    const entries=(group.get("route")?.length??0)+(group.get("graphql_operation")?.length??0);
+    const lane=!p.available?4:entries?0:group.has("rpc_contract")||group.has("queue")||group.has("message_topic")?1:group.has("table")?2:3;
+    const stats=categories.flatMap(([type,label,tab])=>{
+      const count=group.get(type)?.length??0;
+      return count?[{type,label,tab,count}]:[];
+    });
+    return {...p,lane,entries,stats};
+  }).sort((a,b)=>a.lane-b.lane || b.entries-a.entries || b.files-a.files || a.id.localeCompare(b.id));
+}
+
+// Compare local evidence only. Never add these matches to the path graph.
+function topicMatches(catalog:CatalogIndex) {
+  type End={method:Item;topic:Item};
+  const groups=new Map<string,{send:End[];receive:End[]}>();
+  for(const topic of catalog.nodes.values()) {
+    if(topic.type!=="message_topic" || !topic.project || !topic.label)continue;
+    const incoming=catalog.incoming.get(topic.id) ?? [];
+    const brokers=incoming.filter(e=>e.type==="contains" && catalog.nodes.get(e.from)?.type==="message_broker");
+    if(brokers.length!==1 || catalog.nodes.get(brokers[0].from)?.label!=="Kafka")continue;
+    let group=groups.get(topic.label);
+    if(!group)groups.set(topic.label,group={send:[],receive:[]});
+    for(const edge of incoming){
+      const method=catalog.nodes.get(edge.from);
+      if(edge.type==="publishes_to" && method?.project===topic.project)group.send.push({method,topic});
+    }
+    for(const edge of catalog.outgoing.get(topic.id)??[]){
+      const method=catalog.nodes.get(edge.to);
+      if(edge.type==="delivers_to" && method?.project===topic.project)group.receive.push({method,topic});
+    }
+  }
+  return groups;
+}
+
+export function MessageMatches({catalog,links,move,compact=false,project}:{
+  catalog:CatalogIndex;links:WorkspaceLink[];move:Move;compact?:boolean;project?:string
+}) {
+  const topics=useMemo(()=>topicMatches(catalog),[catalog]);
+  const [expanded,setExpanded]=useState(false);
+  const matches=useMemo(()=>{
+    const confirmed=new Set(links.filter(l=>l.protocol==="kafka" && l.status==="linked")
+      .map(l=>JSON.stringify([l.channel && catalog.nodes.get(l.channel.id)?.label || l.operation,l.caller,l.handler])));
+    return [...topics].flatMap(([name,g])=>{
+      const sameReceivers=new Map<string,typeof g>();
+      for (const source of g.send) {
+        const receive=g.receive.filter(dest=>dest.method.project!==source.method.project &&
+          (!project || project===source.method.project || project===dest.method.project) &&
+          !confirmed.has(JSON.stringify([name,source.method.id,dest.method.id])));
+        if (!receive.length) continue;
+        const key=JSON.stringify(receive.map(e=>e.method.id));
+        const group=sameReceivers.get(key) ?? {send:[],receive};
+        group.send.push(source);
+        sameReceivers.set(key,group);
+      }
+      return [...sameReceivers.values()].map(group=>({name,...group}));
+    });
+  },[catalog,topics,project,links]);
+  if(!matches.length)return null;
+  const names=new Set(matches.map(m=>m.name)).size;
+  if(compact)return <Button variant="link" className="topic-open" onClick={()=>move({tab:"map",mode:"projects",project})}>
+    <Icon name="publish"/>{msg("Совпадения по имени Kafka-топика ·")+" "}{names}<Icon name="right"/></Button>;
+  return <div className="topic-matches">
+    <div><strong>{msg("Совпадения по имени Kafka-топика ·")+" "}{names}</strong>
+      <p>{msg("В разных проектах совпало имя в коде. Проверьте кластер и префикс окружения. Доставка сообщения не подтверждена.")}</p>
+      {matches.some(m=>m.name.includes("${KAFKA_ENV_PREFIX}")) &&
+        <p>{msg("К имени добавляется префикс при запуске. Сравните итоговые имена в обоих сервисах.")}</p>}</div>
+    {matches.slice(0,expanded?matches.length:2).map((group,i)=><div className="topic-chain" key={i}>
+      {(["send","receive"] as const).map(side=><div key={side}>
+        {side==="receive" && <div className="topic-name"><Icon name="publish"/>{group.name}</div>}
+        <div className="topic-end">
+          <small>{side==="send"?msg("Отправляют"):msg("Получают")}</small>
+          {group[side].map(({method,topic},i)=><Button key={i} variant="link"
+            onClick={()=>move({tab:"all",id:method.id,line:method.line?.toString()})}>
+            <span>{topic.project}<small>{method.label}</small></span><Icon name="right" size={15}/>
+          </Button>)}
+        </div>
+      </div>)}
+    </div>)}
+    {matches.length>2 && <Button variant="link" aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}>
+      {expanded?msg("Свернуть"):(msg("Все группы ·")+" ")+matches.length}</Button>}
+  </div>;
+}
+
+export function ProjectLinks({links,move,project}:{links:WorkspaceLink[];move:Move;project?:string}) {
+  const confirmed=links.filter(l=>l.status==="linked").length;
+  const external=links.filter(l=>l.status==="external").length;
+  const unverified=links.length-confirmed-external;
+  const domains=links.filter(l=>l.protocol==="http" && !l.configuration && !l.destination);
+  const byConfig=links.filter(l=>l.protocol==="http" && l.configuration && !l.destination);
+  const priority=(l:WorkspaceLink)=>l.status==="linked" ? 0 : l.collection || l.addressPath ? 1 : l.configuration ? 2 : 3;
+  const first=[...links].sort((a,b)=>priority(a)-priority(b));
+  return <div className="project-links">
+    <h3>{project?msg("Вызовы проекта"):msg("Между проектами")}</h3>
+    {!links.length ? <p>{msg("В коде не найдены межсервисные вызовы. Проверьте события и настройки клиентов.")}</p> : <>
+      <p>{[confirmed && (msg("С найденным обработчиком ·")+" ")+confirmed,external && (msg("Внешние ·")+" ")+external,
+        unverified && (msg("Требуют проверки ·")+" ")+unverified].filter(Boolean).join(" / ")}</p>
+      {!!domains.length && <p>{msg("Вызовы по домену ·")+" "}{domains.length}{msg(". Разных доменов ·")+" "}{new Set(domains.map(l=>l.client)).size}{msg(". Это могут быть внешние сервисы.")}</p>}
+      {!!byConfig.length && <p>{msg("Адреса из настроек без получателя ·")+" "}{byConfig.length}{msg(". Откройте вызов, чтобы увидеть ключ и строку кода.")}</p>}
+      {!domains.length && !byConfig.length && links.some(l=>l.reason==="missing_binding") && <p>{msg("Для части клиентов не указан проект-получатель.")}</p>}
+    </>}
+    {first.slice(0,5).map(l=><Button className="lib-row" key={l.id}
+      onClick={()=>move({tab:"map",mode:"links",project:project ?? l.source,pick:l.id})}>
+      <Icon name={l.status==="linked"?"path":"external"}/>
+      <span>{serviceTitle(l)}<small>{l.operation} · {statuses[l.status]}</small>
+        {(l.applications || l.protocol==="http") && <small>{callSite(l)}</small>}</span><Icon name="right"/>
+    </Button>)}
+    {links.length>5 && <Button variant="link" onClick={()=>move({tab:"home",project,link:first[0].id})}>{msg("Все вызовы ·")+" "}{links.length}</Button>}
+  </div>;
+}
+
+export function ProjectMap({ws,index,catalog,page,move,choose}:{index:RequestIndex;ws:WorkspaceSnapshot;catalog:CatalogIndex;page:Page;
+  move:Move;choose:(id:string,step:number)=>void}) {
+  const projects=useMemo(()=>inventory(ws,catalog),[ws,catalog]);
+  const filter=page.match ?? "";
+  function setFilter(match:string) {
+    move({tab:"map",mode:"projects",match},true);
+  }
+  const input=useRef<HTMLInputElement>(null);
+  const board=useRef<HTMLDivElement>(null);
+  const panel=useRef<HTMLElement>(null);
+  const focus=useRef<HTMLElement>(null);
+  const visible=projects.filter(p=>p.id.toLowerCase().includes(filter.trim().toLowerCase()));
+  const selected=page.project ? projects.find(p=>p.id===page.project) : visible[0];
+  const project=selected?.id;
+  const links=project ? ws.links.filter(l=>involvesProject(l,project)) : [];
+  const linked=ws.links.filter(l=>l.status==="linked").length;
+  const showDetail=Boolean(page.project && selected && selected.id===page.project);
+  const localFilter=filter.trim().length>0;
+  function select(id?:string) {
+    move({tab:"map",mode:"projects",project:id,match:page.match});
+    if(panel.current)panel.current.scrollTop=0;
+    if(board.current)board.current.scrollTop=0;
+    requestAnimationFrame(()=>{
+      if (focus.current?.parentElement) focus.current.parentElement.scrollTop=0;
+      if(id)focus.current?.focus({preventScroll:true});
+      else input.current?.focus();
+    });
+  }
+  return <div className="project-map" ref={board} data-detail={showDetail}>
+    <div className="project-board">
+      <div className="project-heading">
+        <div><h2>{msg("Карта проектов")+" "}<span>{visible.length}{filter && " / "+projects.length}</span></h2>
+          <p>{msg("Выберите проект, чтобы увидеть его устройство и открыть код.")}</p></div>
+        <SearchField input={input} label={msg("Найти проект")} placeholder={msg("Найти проект")} value={filter} change={setFilter}/>
+      </div>
+      {page.project && !selected && <div className="lib-empty" role="status">
+        <span>{msg("Этого проекта нет в отчёте.")}</span><Button variant="link" onClick={()=>select()}>{msg("Сбросить выбор")}</Button>
+      </div>}
+      {!localFilter && !page.project && <div className="project-overview">
+        <Icon name="path"/><span>{linked ? (msg("Связей с найденным обработчиком ·")+" ")+linked :
+          msg("Между проектами пока нет подтверждённых связей.")}</span>
+        {!!ws.links.length && <Button variant="link" onClick={()=>move({tab:"map",mode:"links"})}>{msg("Разобрать вызовы ·")+" "}{ws.links.length}<Icon name="right"/></Button>}
+      </div>}
+      {!localFilter && !page.project && <MessageMatches catalog={catalog} links={ws.links} move={move}/>}
+      {showDetail && selected && <section className="project-focus" ref={focus} tabIndex={-1} aria-label={msg("Устройство проекта")}>
+        <Button variant="link" className="project-back" onClick={()=>select()}><Icon name="back"/>{localFilter?msg("К результатам поиска"):msg("Все проекты")}</Button>
+        <div className="project-context">
+          <h3>{project}</h3>
+          <Button variant="link" onClick={()=>select()}><Icon name="close"/>{msg("Снять выбор")}</Button>
+        </div>
+        {selected.available && <>
+          <RequestPreview {...{index,project,page,move,choose}} hasEntries={selected.entries>0}/>
+          {selected.entries===0 && <div className="project-other">
+            <p>{msg("HTTP и GraphQL здесь не найдены. Начните с доступных разделов проекта.")}</p>
+            {selected.stats.slice(0,3).map(({type,label,tab,count})=><Button variant="outline" key={type}
+              onClick={()=>move({tab,project,type,mode:type==="file"?"files":undefined})}>
+              {label} · {count.toLocaleString(locale)}<Icon name="right"/></Button>)}
+          </div>}
+          <MessageMatches catalog={catalog} links={ws.links} move={move} project={project}/>
+        </>}
+      </section>}
+      {lanes.map(([title,icon],i)=>{
+        const members=visible.filter(p=>p.lane===i);
+        return members.length>0 && <section key={i} className="project-lane" data-lane={i}>
+          <h3><Icon name={icon}/>{title}<small>{members.length}</small></h3>
+          <div>{members.map(p=><Button variant="outline" key={p.id} className="project-tile"
+            aria-pressed={selected===p} onClick={()=>select(p.id)}>
+            <strong>{p.id}</strong><Icon name="right" size={16}/>
+            <small>{p.stats.slice(0,2).map(s=>s.label+" "+s.count.toLocaleString(locale)).join(" · ") ||
+              (p.available?msg("Нет распознанных объектов"):msg("Нет доступа к проекту"))}</small>
+          </Button>)}</div>
+        </section>;
+      })}
+      {!visible.length && <div className="lib-empty">{msg("Проект не найден.")+" "}<Button variant="link" onClick={()=>setFilter("")}>{msg("Сбросить поиск")}</Button></div>}
+    </div>
+    <aside tabIndex={-1} ref={panel} aria-label={msg("Состав проекта")}>
+      {selected && <>
+        <small>{showDetail?msg("Выбранный проект"):msg("Первый проект в списке")}</small>
+        <h2>{project}</h2>
+        {!selected.available ? <p>{msg("Проверьте доступ к папке проекта и повторите сканирование.")}</p> : <>
+          {!showDetail && <RequestPreview {...{index,project,page,move,choose}} hasEntries={selected.entries>0}/>}
+          {!showDetail && selected.entries===0 && <p>{msg("HTTP и GraphQL здесь не найдены. Выберите раздел ниже, чтобы посмотреть код проекта.")}</p>}
+          {selected.stats.map(({type,label,tab,count})=><Button className="lib-row" key={type}
+            onClick={()=>move({tab,project,type})}><span>{label}</span><b>{count.toLocaleString(locale)}</b><Icon name="right"/></Button>)}
+          <Button variant="link" onClick={()=>move({tab:"code",mode:"files",project})}><Icon name="folder"/>{msg("Дерево файлов")}</Button>
+        </>}
+        {links.length>0 && <Button variant="link" onClick={()=>move({tab:"map",mode:"links",project})}>
+          <Icon name="map"/>{msg("Связи проекта ·")+" "}{links.length}</Button>}
+        <ProjectLinks links={links} move={move} project={project}/>
+      </>}
+    </aside>
+  </div>;
+}

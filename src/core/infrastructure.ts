@@ -207,26 +207,26 @@ export function compareEnvironments(index: Infrastructure, left: string, right: 
 
 // Restrict the verbal summary to patterns we can describe without calculating
 // the next run, guessing a timezone or expanding day-of-month rules.
-export function scheduleSummary(facts: OperationFacts) {
+export function scheduleSummary(facts: OperationFacts, locale: "en" | "ru" = "ru") {
   const expression=facts.expression;
   if (!expression || facts.kind==="interval" || facts.kind==="timeout" || facts.every) return;
-  if (expression==="CronExpression.EVERY_DAY_AT_MIDNIGHT") return "Ежедневно в 00:00";
-  if (expression==="CronExpression.EVERY_HOUR") return "Каждый час";
-  if (expression==="CronExpression.EVERY_MINUTE") return "Каждую минуту";
+  if (expression==="CronExpression.EVERY_DAY_AT_MIDNIGHT") return (locale==="en" ? "Daily at 00:00" : "Ежедневно в 00:00");
+  if (expression==="CronExpression.EVERY_HOUR") return (locale==="en" ? "Every hour" : "Каждый час");
+  if (expression==="CronExpression.EVERY_MINUTE") return (locale==="en" ? "Every minute" : "Каждую минуту");
   const parts=expression.trim().split(/\s+/);
   if (parts.length===6 && parts[0]==="0") parts.shift();
   if (parts.length!==5) return;
   const [minute,hour,day,month,weekday]=parts;
   if (day!=="*" || month!=="*") return;
   if (weekday==="*" && hour==="*") {
-    if (minute==="*") return "Каждую минуту";
-    if (minute==="0") return "Каждый час";
+    if (minute==="*") return (locale==="en" ? "Every minute" : "Каждую минуту");
+    if (minute==="0") return (locale==="en" ? "Every hour" : "Каждый час");
     const step=minute.match(/^\*\/(5|10|15|20|30)$/);
-    if (step) return "Каждые "+step[1]+" минут";
+    if (step) return locale==="en" ? "Every "+step[1]+" minutes" : "Каждые "+step[1]+" минут";
   }
   if (!/^[0-5]?\d$/.test(minute) || !/^(?:\d|[01]\d|2[0-3])(?:,(?:\d|[01]\d|2[0-3])){0,3}$/.test(hour)) return;
-  const days=weekday==="*" ? "Ежедневно" : weekday==="1-5" ? "По будням" : undefined;
+  const days=weekday==="*" ? (locale==="en" ? "Daily" : "Ежедневно") : weekday==="1-5" ? (locale==="en" ? "Weekdays" : "По будням") : undefined;
   if (!days) return;
   const times=hour.split(",").map(h=>h.padStart(2,"0")+":"+minute.padStart(2,"0"));
-  return days+" в "+new Intl.ListFormat("ru").format(times);
+  return days+(locale==="en" ? " at " : " в ")+new Intl.ListFormat(locale).format(times);
 }

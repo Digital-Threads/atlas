@@ -1,3 +1,5 @@
+import type { GrpcConstant } from "../core/types.js";
+import { readGrpcDeclarations } from "./grpc-declarations.js";
 import { exclusions, type Excluded } from "../scanner/exclusions.js";
 import { lstat, readdir, readFile, realpath, stat } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
@@ -7,29 +9,38 @@ import { z } from "zod";
 const id = z.string().regex(/^[a-zA-Z0-9_][\w.-]*$/);
 const endpoint = z.string().regex(/^[a-zA-Z0-9_][\w.-]*\/[a-zA-Z0-9_][\w.-]*$/);
 const prefix = z.string().regex(/^\/(?:[\w-]+(?:\/[\w-]+)*)?$/);
+const httpKey = z.string().regex(/^(?:config:[a-zA-Z_][\w.-]*|env:[A-Z][A-Z0-9_]*)$/);
 const binding = z.strictObject({
-  environment: id.optional(), from: endpoint, client: id, protocol: id,
+  environment: id.optional(), from: endpoint, client: z.union([id,httpKey]), protocol: id,
   target: endpoint.optional(), external: id.optional(), contract: id.optional(),
-  definitions: id.optional(), path: prefix.optional(),
+  definitions: id.optional(), path: prefix.optional(), basePath: prefix.optional(),
   rewrite: z.strictObject({from:prefix,to:prefix}).optional(),
 }).refine(value => Boolean(value.target) !== Boolean(value.external) &&
+  (!value.client.includes(":") || ["http","graphql"].includes(value.protocol)) &&
   (value.protocol === "graphql" ? !!value.path : !value.path) &&
+  (!value.basePath || (value.protocol==="http" && !!value.target && httpKey.safeParse(value.client).success)) &&
   (!value.rewrite || (value.protocol === "http" && !!value.target)));
 const topic = z.string().regex(/^[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*$/);
+const transport=z.enum(["kafka","nats","bull"]);
+const channelPrefix=z.string().regex(/^[a-zA-Z0-9_.-]*$/);
 const subscriber = z.strictObject({
+  cluster:id.optional(), environment:id.optional(), prefix:channelPrefix.optional(), transport:transport.optional(),
   group: id, replicas: z.number().int().positive().optional(), pattern: z.string().min(1).optional(),
   target: endpoint.optional(), handler: z.string().regex(/^[\w$]+\.[\w$]+$/).optional(), external: id.optional(),
 }).refine(s => s.external ? !s.target && !s.handler : !!s.target && !!s.handler);
 const channel = z.strictObject({
-  environment: id.optional(), from: endpoint, client: id, transport: z.enum(["kafka","nats","bull"]),
+  environment: id.optional(), from: endpoint, client: id, transport, prefix:channelPrefix.optional(),
   outbox: z.strictObject({
     from:endpoint, writer:z.string().regex(/^[\w$]+\.[\w$]+$/), publisher:z.string().regex(/^[\w$]+\.[\w$]+$/),
   }).optional(),
+  prefixVariable:z.string().regex(/^[A-Z][A-Z0-9_]*$/).optional(),
   cluster: id, topic, subscribers: z.array(subscriber).min(1),
-}).refine(c => c.transport !== "bull" || (!c.outbox && c.subscribers.length === 1 && !c.subscribers[0].pattern));
+}).refine(c=>!c.prefixVariable || (c.transport==="kafka" && c.prefix!==undefined && !c.outbox))
+  .refine(c => c.transport !== "bull" || (!c.outbox && c.subscribers.length === 1 && !c.subscribers[0].pattern));
 const manifest = z.strictObject({
   version: z.literal(1), id, environment: id,
   projects: z.array(z.strictObject({
+    grpcDeclarations: z.array(z.string().min(1)).optional(),
     id, path: z.string().trim().min(1).regex(/^[^\0\r\n]+$/), role: id.optional(), optional: z.boolean().default(false),
   })).min(1),
   bindings: z.array(binding).default([]),
@@ -37,6 +48,8 @@ const manifest = z.strictObject({
 });
 
 interface Member {
+  grpcDeclarations?: string[];
+  grpcConstants?: GrpcConstant[];
   id: string;
   root: string;
   optional: boolean;
@@ -100,6 +113,9 @@ async function inspectMember(project: Member, skip: Excluded) {
     }
   }
   if (!registered.has(project.root) && await hasMain(project.root, skip)) apps.add("main");
+  const dependencies=pkg.dependencies as Record<string,unknown>|undefined;
+  if (dependencies?.payload && dependencies?.["@payloadcms/next"] && !skip("src/payload.config.ts") &&
+    (await lstat(resolve(project.root,"src/payload.config.ts")).catch(()=>undefined))?.isFile()) apps.add("main");
   for (const folder of ["apps", "services"]) {
     const base = resolve(project.root, folder);
     if (!(await lstat(base).catch(() => undefined))?.isDirectory()) continue;
@@ -119,19 +135,22 @@ async function inspectMember(project: Member, skip: Excluded) {
 }
 
 export async function checkWorkspace(filename: string, ignore?: string[]): Promise<WorkspaceCheck> {
+  let input:unknown;
+  try { input=load(await readFile(filename,"utf8")); }
+  catch {
+    return {status:"invalid",projects:[],bindings:[],channels:[],issues:[
+      {severity:"error",code:"unreadable-manifest",detail:"Cannot read the workspace file or parse YAML."}]};
+  }
+  return checkMembers(dirname(filename),input,ignore);
+}
+
+export async function checkMembers(root:string,input:unknown,ignore?:string[]):Promise<WorkspaceCheck> {
   const skip = exclusions(ignore);
   const report: WorkspaceCheck = { status: "ready", projects: [], bindings: [], channels: [], issues: [] };
   function issue(code: string, detail: string, warning = false) {
     report.issues.push({ severity: warning ? "warning" : "error", code, detail });
     if (!warning) report.status = "invalid";
     else if (report.status === "ready") report.status = "partial";
-  }
-  let input: unknown;
-  try {
-    input = load(await readFile(filename, "utf8"));
-  } catch {
-    issue("unreadable-manifest", "Cannot read the workspace file or parse YAML.");
-    return report;
   }
   const parsed = manifest.safeParse(input);
   if (!parsed.success) {
@@ -146,7 +165,7 @@ export async function checkWorkspace(filename: string, ignore?: string[]): Promi
   report.environment = environment;
   const members = new Map<string, Member>();
   for (const { path, ...fields } of projects) {
-    const original = resolve(dirname(filename), path);
+    const original = resolve(root, path);
     const member: Member = { ...fields, root: original, available: false, applications: [] };
     try {
       member.root = await realpath(original);
@@ -201,6 +220,12 @@ export async function checkWorkspace(filename: string, ignore?: string[]): Promi
   if (report.status === "invalid") return report;
   for (const project of report.projects) {
     if (!project.available) continue;
+    if (project.grpcDeclarations?.length) {
+      try { project.grpcConstants=await readGrpcDeclarations(project.root,project.grpcDeclarations,skip); }
+      catch {
+        issue("invalid-grpc-declaration", project.id + " requires exact, local .gitignored TypeScript files with exported literal *_SERVICE_NAME constants. Check --ignore and symlinks.");
+      }
+    }
     try {
       await inspectMember(project, skip);
     } catch {

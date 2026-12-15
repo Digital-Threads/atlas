@@ -18,7 +18,7 @@ await mkdir("outputs/measurements",{recursive:true});
 const browser=await chromium.launch({executablePath:process.env.ATLAS_CHROMIUM_PATH});
 
 async function exercise(url,count,offline,services) {
-  const page=await browser.newPage({viewport:{width:1280,height:720},offline,reducedMotion:motion});
+  const page=await browser.newPage({locale:"ru-RU",viewport:{width:1280,height:720},offline,reducedMotion:motion});
   page.setDefaultTimeout(7000);
   if(trace)await page.context().tracing.start({screenshots:true,snapshots:true});
   const errors=[];

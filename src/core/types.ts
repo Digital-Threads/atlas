@@ -36,6 +36,37 @@ export interface SourceLocation {
   endLine?: number;
 }
 
+export type ModuleIssue = {
+  file:string;
+  line:number;
+  field:"module"|"middleware"|"controllers"|"providers"|"imports"|"exports";
+  reason:"dynamic"|"conditional"|"ambiguous"|"unresolved"|"external"|"factory"|"cycle";
+  name?:string;
+};
+
+export type HandlerFact = {
+  sourceMethod?:string;
+  scope:"application"|"module"|"controller"|"handler"|"parameter";
+  kind:"middleware"|"guard"|"pipe"|"interceptor"|"filter"|"return"|"throw"|"status"|"response";
+  file:string;
+  line:number;
+  name?:string;
+  conditional?:boolean;
+};
+
+export interface MethodBinding extends SourceLocation {
+  token:string;
+  implementation:string;
+  strategy:"useClass"|"useExisting"|"useFactory";
+}
+
+export interface MethodGap {
+  kind: "external" | "interface" | "abstract" | "preview" | "unresolved" | "ambiguous" | "binding" | "dynamic" | "accessor" | "collection";
+  file?:string;
+  startLine?:number;
+  package?:string;
+}
+
 export interface GraphNode {
   id: string;
   type: GraphNodeType;
@@ -74,15 +105,33 @@ export interface GraphStats {
   byEdgeType: Partial<Record<GraphEdgeType, number>>;
 }
 
+export interface GrpcConstant extends SourceLocation { name:string; service:string; startLine:number }
+
 export interface WorkspaceLink {
+  review?: {
+    from:string[]; configured:string[]; possibleEntries:string[];
+    suffix?:string; dynamic?:boolean; operation?:string;
+  };
+  applications?: {from:string; to:string};
+  serviceDeclaration?: GrpcConstant;
+  handlerDeclaration?: GrpcConstant;
   id: string;
   source: string;
   destination?: string;
   client: string;
   protocol: "http" | "grpc" | "graphql" | "kafka" | "nats" | "bull" | "outbox";
   outbox?: { store:string; groups:string[]; transport:string; cluster:string };
+  addressPath?: {base:string; suffix:string; path:string};
+  transportSite?: SourceLocation;
+  transportMethod?: string;
+  collection?: {slug:string; route:SourceLocation; registration:SourceLocation; schema:SourceLocation};
   rewrite?: { from:string; to:string; path:string };
-  channel?: { id: string; cluster: string; group: string; replicas?: number; pattern: string };
+  channel?: {
+    id:string; cluster:string; group:string; replicas?:number; pattern:string;
+    environment?:string; prefix?:string; prefixVariable?:string;
+    mismatch?:{field:"transport"|"environment"|"cluster"|"prefix"|"pattern"|"queue"|"job";expected:string;actual:string};
+    candidate?:{id:string;site:SourceLocation};
+  };
   operation: string;
   entry?: string;
   endpoint?: string;
@@ -91,6 +140,12 @@ export interface WorkspaceLink {
   status: "linked" | "unresolved" | "ambiguous" | "external" | "incompatible";
   reason?: string;
   caller: string;
+  configuration?: SourceLocation & {
+    key:string;
+    inCaller?:boolean;
+    variable?:string;
+    definition?:SourceLocation;
+  };
   handler?: string;
   site: SourceLocation;
   server?: SourceLocation;
@@ -103,6 +158,7 @@ export interface WorkspaceLink {
 }
 
 export interface WorkspaceSnapshot {
+  discovered?: number;
   id: string;
   environment: string;
   revision: string;
@@ -208,6 +264,7 @@ export interface ScanProgress {
 }
 
 export interface ScanOptions {
+  discoveryRoot?:string;
   ignore?: string[];
   projectPath: string;
   outputPath?: string;

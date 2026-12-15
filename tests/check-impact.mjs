@@ -16,7 +16,7 @@ export async function checkImpact(browser,out) {
   const rpc=graph.workspace.links.find(l=>l.protocol==="grpc");
   const topic=graph.workspace.links.find(l=>l.protocol==="kafka").channel.id;
   for(const width of [390,1280,360,768]){
-    const page=await browser.newPage({offline:true,reducedMotion:"reduce",viewport:{width,height:width<500 ? 844:900}});
+    const page=await browser.newPage({locale:"ru-RU",offline:true,reducedMotion:"reduce",viewport:{width,height:width<500 ? 844:900}});
     const errors=[];
     page.setDefaultTimeout(5000);
     page.on("pageerror",e=>errors.push(e.message));

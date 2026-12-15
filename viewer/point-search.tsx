@@ -1,3 +1,4 @@
+import { msg } from "./i18n";
 import { useMemo, useState } from "react";
 import type { CatalogIndex, Item } from "../src/core/impact";
 import { Icon } from "./icon";
@@ -10,12 +11,12 @@ function locationLabel(item:Item) {
   return [project,item.app!==project && item.app,file,item.line && "L"+item.line].filter(Boolean).join(" · ") || item.id;
 }
 
-export function PointSearch({catalog,title,choose,close}:{
-  catalog:CatalogIndex; title:string; choose:(id:string)=>void; close:()=>void;
+export function PointSearch({catalog,title,choose,close,initialProject}:{
+  catalog:CatalogIndex; title:string; initialProject?:string; choose:(id:string)=>void; close:()=>void;
 }) {
   const [text,setText]=useState("");
   const [type,setType]=useState("");
-  const [project,setProject]=useState("");
+  const [project,setProject]=useState(initialProject??"");
   const [limit,setLimit]=useState(35);
   const all=useMemo(()=>Array.from(catalog.nodes.values()),[catalog]);
   const scopes=useMemo(()=>[...new Set(all.flatMap(n=>n.project?[n.project]:[]))].sort(),[all]);
@@ -48,8 +49,8 @@ export function PointSearch({catalog,title,choose,close}:{
       e.preventDefault();
       choices[index+(e.key==="ArrowDown"?1:-1)]?.focus();
     }}>
-      <div className="point-row"><h2>{title}</h2><IconButton name="close" label="Закрыть выбор точки" onClick={close}/></div>
-      <label><Icon name="search"/><input type="search" data-initial-focus aria-label="Найти объект" placeholder="Имя, маршрут, файл или ID"
+      <div className="point-row"><h2>{title}</h2><IconButton name="close" label={msg("Закрыть выбор точки")} onClick={close}/></div>
+      <label><Icon name="search"/><input type="search" data-initial-focus aria-label={msg("Найти объект")} placeholder={msg("Имя, маршрут, файл или ID")}
         value={text} onChange={e=>{setText(e.target.value);setLimit(35);}}
         onKeyDown={e=>{
           if(e.key==="Enter" && list[0]) {
@@ -60,22 +61,22 @@ export function PointSearch({catalog,title,choose,close}:{
           }
         }}/></label>
       <div className="point-row">
-        {scopes.length>1 && <Select label="Проект точки" value={project} onChange={e=>{setProject(e.target.value);setLimit(35);}}>
-          <option value="">Все проекты</option>{scopes.map(p=><option key={p} value={p}>{p}</option>)}
+        {scopes.length>1 && <Select label={msg("Проект точки")} value={project} onChange={e=>{setProject(e.target.value);setLimit(35);}}>
+          <option value="">{msg("Все проекты")}</option>{scopes.map(p=><option key={p} value={p}>{p}</option>)}
         </Select>}
-        <Select label="Тип точки" value={type} onChange={e=>{setType(e.target.value);setLimit(35);}}>
-          <option value="">Все типы</option>{types.map(t=><option key={t} value={t}>{kinds[t]??t}</option>)}
+        <Select label={msg("Тип точки")} value={type} onChange={e=>{setType(e.target.value);setLimit(35);}}>
+          <option value="">{msg("Все типы")}</option>{types.map(t=><option key={t} value={t}>{kinds[t]??t}</option>)}
         </Select>
-        <small role="status">{Math.min(limit,list.length)} из {list.length}</small>
+        <small role="status">{Math.min(limit,list.length)}{" "+msg("из")+" "}{list.length}</small>
       </div>
-      {ambiguous && !!text.trim() && <small role="status">Есть одноимённые объекты. Выберите по проекту или файлу.</small>}
+      {ambiguous && !!text.trim() && <small role="status">{msg("Есть одноимённые объекты. Выберите по проекту или файлу.")}</small>}
       <div className="point-list" key={text+type+project}>
-        {!list.length && <Button variant="link" onClick={()=>{setText("");setProject("");setType("");}}>Ничего не найдено · Сбросить</Button>}
+        {!list.length && <Button variant="link" onClick={()=>{setText("");setProject("");setType("");}}>{msg("Ничего не найдено · Сбросить")}</Button>}
         {list.slice(0,limit).map(n=><Button key={n.id} className="lib-row" onClick={()=>choose(n.id)}>
           <span className="lib-type">{kinds[n.type]??n.type}</span>
           <span>{n.label}<small>{locationLabel(n)}</small></span><Icon name="right"/>
         </Button>)}
-        {list.length>limit && <Button variant="link" onClick={()=>setLimit(limit+50)}>Показать ещё</Button>}
+        {list.length>limit && <Button variant="link" onClick={()=>setLimit(limit+50)}>{msg("Показать ещё")}</Button>}
       </div>
     </div>
   </Dialog>;

@@ -1,3 +1,9 @@
+import { checkLanguage } from "./check-language.mjs";
+import { checkCatalogList } from "./check-catalog-list.mjs";
+import { checkMethods } from "./check-methods.mjs";
+import { checkLocalGrpc } from "./check-local-grpc.mjs";
+import { checkConfiguredHttp } from "./check-configured-http.mjs";
+import { checkProjectMap } from "./check-project-map.mjs";
 import { checkDensity } from "./check-density.mjs";
 import { checkPreviews } from "./check-previews.mjs";
 import { checkImpact } from "./check-impact.mjs";
@@ -24,20 +30,22 @@ const { workspace, dir } = await combined();
 const { outputPath } = await scanWorkspace({workspace});
 const browser = await chromium.launch({ executablePath: process.env.ATLAS_CHROMIUM_PATH });
 try {
+  await checkLanguage(browser);
+  await checkCatalogList(browser,outputPath,out);
+  await checkProjectMap(browser);
+  await checkConfiguredHttp(browser);
+  await checkLocalGrpc(browser);
+  await checkMethods(browser);
   await checkDensity(browser,out);
   await checkPreviews(browser,out);
   for (const width of [1280,390,360]) {
-    const page = await browser.newPage({viewport:{width,height:width>760?800:844},offline:true,reducedMotion:"reduce"});
+    const page = await browser.newPage({locale:"ru-RU",viewport:{width,height:width>760?800:844},offline:true,reducedMotion:"reduce"});
     page.setDefaultTimeout(4500);
     const errors = [];
     page.on("pageerror", e => errors.push(e.message));
     page.on("console", e => { if (e.type()==="error") errors.push(e.text()); });
     page.on("request", r => { if(!r.url().startsWith("file:")) errors.push("offline request"); });
     const button = name => page.getByRole("button",{name,exact:true});
-    const open = async () => {
-      await button("Обзор системы").click();
-      await page.locator(".lib-wire").waitFor();
-    };
     const screenshot = async label => {
       await page.screenshot({path:resolve(out,label+"-"+width+".png")});
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth),width);
@@ -45,13 +53,15 @@ try {
     };
     try {
       await page.goto(pathToFileURL(resolve(outputPath,"viewer/flow.html")).href);
-      await open();
+      await page.locator(".lib-wire").waitFor();
+      assert.equal(await page.locator(".steps, dialog[open]").count(),0);
       await screenshot("system");
       assert.equal(await page.evaluate(()=>!!window.__ATLAS_METHODS__),false);
       await page.locator(".lib-facts").getByText("gateway/src/main.ts · L7").click();
       await page.locator(".lib-code .highlight").filter({hasText:"rpc.list("}).waitFor();
       await screenshot("source");
-      await button("К списку").click();
+      await button("К связи").click();
+      await page.locator(".lib-wire").waitFor();
       await button("Открыть путь · GET /pages").click();
       await page.locator(".file").filter({hasText:"catalog/src/main.ts"}).waitFor();
       await page.locator(".line.current[data-line='6']").waitFor();
@@ -80,13 +90,19 @@ try {
       assert.equal(await page.locator(".lib-detail").count(),0);
       await input.press("ArrowDown");
       await page.keyboard.press("Enter");
-      await button("Открыть путь").waitFor();
+      await button("Разобрать запрос").waitFor();
       await page.goBack();
       await page.locator(".lib-results").waitFor();
       await page.goForward();
-      await button("Открыть путь").waitFor();
+      await button("Разобрать запрос").waitFor();
       await button("Избранное").click();
-      await button("Очистить").click();
+      await button("Очистить недавние").click();
+      await page.locator(".catalog-confirm").getByRole("button",{name:"Очистить недавние"}).click();
+      assert.equal(await page.locator(".lib-results [data-id]").count(),1);
+      await page.getByRole("button",{name:/^Закладки 1/}).click();
+      await button("Снять закладки").click();
+      await page.locator(".catalog-confirm").getByRole("button",{name:"Снять закладки"}).click();
+      await button("Сбросить фильтры").click();
       await page.getByText("Здесь пока нет объектов.",{exact:false}).waitFor();
       if (width <= 760) await page.getByRole("combobox",{name:"Раздел"}).selectOption("quality");
       else await button("Качество").click();
@@ -103,15 +119,15 @@ try {
   }
   const server = await serveViewer(resolve(outputPath,"viewer"),0,"system.html");
   try {
-    const http = await browser.newPage({viewport:{width:390,height:844}});
+    const http = await browser.newPage({locale:"ru-RU",viewport:{width:390,height:844}});
     http.setDefaultTimeout(4500);
     await http.addInitScript(()=>Object.defineProperty(window,"localStorage",{get:()=>{throw new Error("blocked");}}));
     await http.goto("http://127.0.0.1:"+server.address().port+"/");
     await http.locator(".lib-wire").waitFor();
     await http.locator(".lib-wire button").first().click();
     await http.getByRole("button",{name:"В избранное"}).click();
-    await http.getByRole("button",{name:"Закрыть обзор"}).click();
-    await http.getByRole("button",{name:"Обзор системы"}).click();
+    await http.getByRole("button",{name:"На главную"}).click();
+    await http.locator(".lib-stats").waitFor();
     await http.getByRole("button",{name:"Избранное"}).click();
     assert.equal(await http.locator(".lib-results button").count(),1);
     await http.close();
@@ -119,7 +135,7 @@ try {
   } finally { await new Promise(done=>server.close(done)); }
   await rename(resolve(dir,"catalog"),resolve(dir,"absent"));
   await scanWorkspace({workspace});
-  const page = await browser.newPage({ offline:true });
+  const page = await browser.newPage({locale:"ru-RU", offline:true });
   await page.setViewportSize({width:390,height:844});
   await page.goto(pathToFileURL(resolve(outputPath,"viewer/system.html")).href);
   await page.getByText("Репозиторий получателя недоступен.").waitFor({timeout:5000});
@@ -139,6 +155,8 @@ try {
   await packages.install("0.9.0");
   const conflict = await scanWorkspace({workspace:packages.workspace});
   await page.goto(pathToFileURL(resolve(conflict.outputPath,"viewer/flow.html")).href);
+  await page.getByRole("button",{name:"Поиск маршрута"}).click();
+  await page.locator(".results button").first().click();
   await page.getByText("Адрес не подтверждён",{exact:true}).waitFor();
   await page.getByRole("button",{name:"Сверить версии"}).click();
   await page.getByText("Конфликт package.json и lock-файла").waitFor();
@@ -199,10 +217,10 @@ try {
   await page.goBack();
   assert.equal(await filter.inputValue(),"write");
   await rows.filter({hasText:"POST /api/users"}).first().click();
-  await page.getByRole("button",{name:"Открыть путь",exact:true}).click();
+  await page.getByRole("button",{name:"Разобрать запрос",exact:true}).click();
   await page.locator(".steps").waitFor();
   await page.goBack();
-  await page.getByRole("button",{name:"Открыть путь",exact:true}).waitFor();
+  await page.getByRole("button",{name:"Разобрать запрос",exact:true}).waitFor();
   await page.goBack();
   await filter.waitFor();
   assert.equal(await filter.inputValue(),"write");

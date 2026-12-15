@@ -17,7 +17,7 @@ export async function checkReturn(browser,out,viewer) {
   const preview=await scanWorkspace({workspace});
   const url=dir=>pathToFileURL(resolve(dir,"index.html")).href;
   for(const width of [390,1280]) {
-    const page=await browser.newPage({offline:true,viewport:{width,height:width===390?844:720},reducedMotion:"reduce"});
+    const page=await browser.newPage({locale:"ru-RU",offline:true,viewport:{width,height:width===390?844:720},reducedMotion:"reduce"});
     page.setDefaultTimeout(5000);
     const errors=[];
     page.on("pageerror",e=>errors.push(e.message));
@@ -66,6 +66,16 @@ export async function checkReturn(browser,out,viewer) {
       assert.equal(await row.innerText(),name);
       assert.ok(await row.evaluate(n=>n===document.activeElement));
       assert.equal(await position(),pos);
+      // A reloaded detail has no mounted list state. The explicit return
+      // must still restore the second page and the exact invoking row.
+      const id=await row.getAttribute("data-id");
+      await row.press("Enter");
+      await button("К списку").waitFor();
+      await page.reload();
+      await button("К списку").click();
+      await page.waitForFunction(id=>document.activeElement?.dataset.id===id,id);
+      assert.equal(await position(),pos);
+      assert.equal(await row.innerText(),name);
       assert.deepEqual(errors,[]);
       console.log("R35 two environment snapshots, RPC selection, version, Back/Forward and paged results",width);
     } catch(error) {

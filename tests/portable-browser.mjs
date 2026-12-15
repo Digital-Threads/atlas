@@ -16,7 +16,7 @@ for(const target of targets) {
       const errors=[];
       // WebKit's offline switch also blocks file:// navigation. Reject network
       // traffic explicitly there, and assert no request was attempted below.
-      const page=await browser.newPage({viewport:{width,height:width===390?844:720},offline:target!=="webkit",reducedMotion:"reduce"});
+      const page=await browser.newPage({locale:"ru-RU",viewport:{width,height:width===390?844:720},offline:target!=="webkit",reducedMotion:"reduce"});
       await page.route(/^https?:/,route=>route.abort());
       page.setDefaultTimeout(6500);
       page.on("pageerror",e=>errors.push(e.message));

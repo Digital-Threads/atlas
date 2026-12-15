@@ -10,7 +10,7 @@ import { frame } from "./lab/exercise.mjs";
 const out=resolve("outputs/browser");
 await mkdir(out,{recursive:true});
 const browser=await chromium.launch({executablePath:process.env.ATLAS_CHROMIUM_PATH});
-const base=pathToFileURL(resolve("public/demo/flow.html")).href;
+const base=pathToFileURL(resolve("public/demo/flow.html")).href+"#route=route:POST:/api/users&step=0";
 const long="RequestWithAnUnusuallyLongName".repeat(4);
 const {outputPath}=await scanSource({"src/main.ts":`import {Controller,Get} from "@nestjs/common";
 @Controller("`+long+`") class `+long+`Controller {
@@ -19,7 +19,7 @@ const {outputPath}=await scanSource({"src/main.ts":`import {Controller,Get} from
 try {
   // 640 × 360 also covers the CSS viewport of 1280 × 720 at 200%.
   for (const [width,height] of [[360,800],[390,844],[768,1024],[1024,768],[640,360],[1280,720]]) {
-    const page=await browser.newPage({offline:true,reducedMotion:"reduce",viewport:{width,height}});
+    const page=await browser.newPage({locale:"ru-RU",offline:true,reducedMotion:"reduce",viewport:{width,height}});
     page.setDefaultTimeout(4000);
     const errors=[];
     page.on("pageerror",e=>errors.push(e.message));
@@ -115,8 +115,7 @@ try {
       await page.waitForFunction(()=>!location.hash.includes("table%3Aprofiles"));
       if(width===390)await page.emulateMedia({forcedColors:"active"});
       await page.goto(pathToFileURL(resolve(outputPath,"viewer/flow.html")).href);
-      await page.locator(".steps").waitFor();
-      await key("Control+k");
+      await activate(button("Поиск маршрута"));
       await page.locator(".results .hit").waitFor();
       await fit();
       assert.equal(await page.evaluate(()=>document.getAnimations().filter(a=>a.playState==="running").length),0);

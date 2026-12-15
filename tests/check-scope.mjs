@@ -16,14 +16,14 @@ export async function checkScope(browser, out) {
   }
   const { outputPath } = await scanProject({ projectPath });
   for (const [width, height] of [[1280, 720], [390, 844]]) {
-    const page = await browser.newPage({ offline: true, viewport: { width, height } });
+    const page = await browser.newPage({locale:"ru-RU", offline: true, viewport: { width, height } });
     page.setDefaultTimeout(5000);
     const errors = [];
     page.on("pageerror", e => errors.push(e.message));
     await page.goto(pathToFileURL(resolve(outputPath, "viewer/flow.html")).href);
     for (const app of ["admin", "store"]) {
       await page.locator(".search").click();
-      await page.getByRole("searchbox").fill("GET /v1/orders");
+      await page.getByRole("searchbox",{name:"Найти маршрут"}).fill("GET /v1/orders");
       await page.keyboard.press("Enter");
       await page.getByText("Этот адрес есть", { exact: false }).waitFor();
       const variants = page.locator(".results button");
@@ -36,7 +36,7 @@ export async function checkScope(browser, out) {
         const apps = page.getByRole("combobox", { name: "Приложение" });
         await apps.selectOption({ label: "store · 2" });
         assert.equal(await variants.count(), 1);
-        assert.equal(await page.getByRole("searchbox").inputValue(), "GET /v1/orders");
+        assert.equal(await page.getByRole("searchbox",{name:"Найти маршрут"}).inputValue(), "GET /v1/orders");
         await variants.filter({ hasText: "store" }).click();
       }
       await page.locator(".route small").filter({ hasText: app }).waitFor();

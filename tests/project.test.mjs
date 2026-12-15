@@ -469,3 +469,27 @@ test("identifies Atlas as a publishable Digital Threads package", async () => {
   const cliSource = await readFile(resolve(here, "../src/version.ts"), "utf8");
   assert.match(cliSource, new RegExp(`ATLAS_VERSION\\s*=\\s*["']${packageJson.version.replaceAll(".", "\\.")}["']`));
 });
+
+test("parent scans explain missing NestJS paths on cold and cached runs", async () => {
+  const root = await mkdtemp(resolve(tmpdir(), "atlas-parent-"));
+  const service = resolve(root, "service");
+  await mkdir(service);
+  await writeFile(resolve(service, "package.json"), JSON.stringify({
+    dependencies: { "@nestjs/core": "11", "@nestjs/common": "11" },
+  }));
+  await writeFile(resolve(service, "main.ts"), [
+    "@Module({}) class AppModule {}", "@Controller() class Handler {}", "@Injectable() class Service {}",
+  ].join("\n"));
+  for (const cached of [false, true]) {
+    const messages = [];
+    const result = await scanProject({projectPath:root, onProgress: ({message}) => messages.push(message)});
+    assert.equal(result.metadata.cacheHit, cached);
+    const output = messages.join("\n");
+    assert.match(output, /NestJS analysis skipped .*0\.2 below 0\.35.*--path .*--workspace/);
+    assert.doesNotMatch(output, /NestJS detected/);
+  }
+  const messages = [];
+  await scanProject({projectPath:service, onProgress: ({message}) => messages.push(message)});
+  assert.match(messages.join("\n"), /NestJS detected/);
+  assert.doesNotMatch(messages.join("\n"), /analysis skipped/);
+});

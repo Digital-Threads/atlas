@@ -22,7 +22,7 @@ const screens=[
 ];
 const browser=await chromium.launch({executablePath:process.env.ATLAS_CHROMIUM_PATH});
 try {
-  const page=await browser.newPage({viewport:{width:1280,height:720},offline:true});
+  const page=await browser.newPage({locale:"ru-RU",viewport:{width:1280,height:720},offline:true});
   const cdp=await page.context().newCDPSession(page);
   const host=await browser.newBrowserCDPSession();
   const rendererRss=async()=>{

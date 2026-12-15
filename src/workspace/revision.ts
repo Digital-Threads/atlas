@@ -1,3 +1,4 @@
+import type { GrpcConstant } from "../core/types.js";
 import { execFile } from "node:child_process";
 import { lstat } from "node:fs/promises";
 import { resolve } from "node:path";
@@ -22,11 +23,11 @@ export async function checkoutCommit(root:string) {
 }
 
 export async function verifyMember(root:string, outputPath:string, revision:string|undefined, commit:string|undefined,
-  ignore?:string[]) {
+  ignore?:string[], discoveryRoot?:string, grpcConstants?:GrpcConstant[]) {
   // A preceding member can change while the next one is being analysed.
   // Recheck file identities without updating the first scan's cache.
-  const {files} = await scanFiles(root,{ignore,readOnly:true,cachePath:resolve(outputPath,"cache/files.json")});
-  if (fingerprintFiles(files,ignore) !== revision || await checkoutCommit(root) !== commit) {
+  const {files} = await scanFiles(root,{ignore,discoveryRoot,readOnly:true,cachePath:resolve(outputPath,"cache/files.json")});
+  if (fingerprintFiles(files,ignore,grpcConstants) !== revision || await checkoutCommit(root) !== commit) {
     throw new Error("Workspace changed during the scan. Run atlas scan again.");
   }
 }

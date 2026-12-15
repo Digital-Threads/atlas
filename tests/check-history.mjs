@@ -19,7 +19,7 @@ export async function checkHistory(browser, out) {
     for (const width of [1280,390,360,768,1024,1440]) {
       const local = width!==1440 && width!==1024;
       const height = width===360 ? 800 : width===768 ? 1024 : width<=760 ? 844 : 850;
-      const page = await browser.newPage({viewport:{width,height},offline:local,reducedMotion:"reduce"});
+      const page = await browser.newPage({locale:"ru-RU",viewport:{width,height},offline:local,reducedMotion:"reduce"});
       page.setDefaultTimeout(4000);
       const errors = [];
       page.on("pageerror",e=>errors.push(e.message));
@@ -118,7 +118,7 @@ async function checkWorkspace(browser) {
   for(const {id} of projects) await writeSources(resolve(dir,id),id==="empty" ? {"src/index.ts":"export const value=1;"} : changes);
   await writeFile(workspace,JSON.stringify({version:1,id:"sales",environment:"local",projects}));
   const {outputPath}=await scanWorkspace({workspace});
-  const page=await browser.newPage({offline:true,viewport:{width:390,height:844}});
+  const page=await browser.newPage({locale:"ru-RU",offline:true,viewport:{width:390,height:844}});
   page.setDefaultTimeout(4000);
   try {
     await page.goto(pathToFileURL(resolve(outputPath,"viewer/system.html")).href+"#tab=data&mode=migrations&project=empty");

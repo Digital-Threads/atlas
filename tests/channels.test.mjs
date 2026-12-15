@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { rename,writeFile } from "node:fs/promises";
+import { readFile,rename,writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import test from "node:test";
 import { buildCatalog,buildRequestIndex,getImpact,GraphQuery,indexCatalog,requestFlow,scanWorkspace } from "../dist/index.js";
@@ -102,4 +102,46 @@ export class ReportsProcessor {
   await writeFile(publisher,sender);
   manifest.environment="other";
   assert.equal((await run()).links.length,0);
+});
+
+test("subscriber scope, explicit transport and named handler conflicts cannot create a delivery edge",async()=>{
+  const {workspace,manifest,dir}=await messaging();
+  const [channel]=manifest.channels;
+  const [mail]=channel.subscribers;
+  const run=async()=>{
+    await writeFile(workspace,JSON.stringify(manifest));
+    const {graph}=await scanWorkspace({workspace});
+    const links=graph.workspace.links.filter(l=>l.protocol==="kafka");
+    const calls=graph.edges.filter(e=>e.metadata?.configured && e.metadata.group==="mail");
+    assert.equal(links.length,2);
+    const link=links.find(l=>l.channel.group==="mail");
+    assert.equal(calls.length,link.handler?1:0);
+    return link;
+  };
+  channel.prefix="local.";
+  mail.replicas=25;
+  for (const [field,value] of Object.entries({environment:"stage",cluster:"other",prefix:"stage.",transport:"nats"})) {
+    mail[field]=value;
+    const link=await run();
+    assert.equal(link.reason,"channel_scope");
+    assert.equal(link.status,"unresolved");
+    assert.equal(link.handler,undefined);
+    assert.deepEqual(link.channel.mismatch,{field,expected:channel[field],actual:value});
+    delete mail[field];
+  }
+  Object.assign(mail,{environment:"local",cluster:"dev",prefix:"local.",transport:"kafka"});
+  const confirmed=await run();
+  assert.equal(confirmed.status,"linked");
+  assert.equal(confirmed.channel.replicas,25);
+  const name=resolve(dir,"events/src/main.ts");
+  const original=await readFile(name,"utf8");
+  await writeFile(name,original.replace('"page.created") send','"page.created",Transport.NATS) send'));
+  const rejected=await run();
+  assert.equal(rejected.channel.mismatch.field,"transport");
+  assert.equal(rejected.channel.candidate.id,confirmed.handler);
+  assert.equal(rejected.handler,undefined);
+  await writeFile(name,original.replace('"page.created") send','"page.archived") send'));
+  const other=await run();
+  assert.equal(other.handler,undefined);
+  assert.deepEqual(other.channel.mismatch,{field:"pattern",expected:"page.created",actual:"page.archived"});
 });

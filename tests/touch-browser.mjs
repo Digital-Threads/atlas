@@ -11,7 +11,7 @@ await mkdir(out,{recursive:true});
 const browser=await chromium.launch({executablePath:process.env.ATLAS_CHROMIUM_PATH});
 try{
   for(const [width,height] of [[360,800],[390,844],[768,1024],[1024,768]]){
-    const page=await browser.newPage({isMobile:true,hasTouch:true,viewport:{width,height},deviceScaleFactor:1,
+    const page=await browser.newPage({locale:"ru-RU",isMobile:true,hasTouch:true,viewport:{width,height},deviceScaleFactor:1,
       offline:true,reducedMotion:"reduce"});
     page.setDefaultTimeout(6000);
     const errors=[];
@@ -52,7 +52,7 @@ try{
       }));
     };
     try{
-      await page.goto(pathToFileURL(resolve("public/demo/flow.html")).href);
+      await page.goto(pathToFileURL(resolve("public/demo/flow.html")).href+"#route=route:POST:/api/users&step=0");
       await page.locator(".steps").waitFor();
       await check("Request");
       assert.ok(await page.locator("header .search span").evaluate(el=>el.scrollWidth<=el.clientWidth));

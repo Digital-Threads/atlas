@@ -32,7 +32,7 @@ export function referenceFacts(edge:GraphEdge) {
 }
 
 export interface Field {
-  item:Item; name:string; property?:string; type?:string;
+  item:Item; definitions?:Item[]; name:string; property?:string; type?:string;
   nullable?:boolean; primary:boolean; unique:boolean;
 }
 export interface TableKey {
@@ -68,6 +68,9 @@ export function indexDatabase(index:CatalogIndex,project?:string):Map<string,Tab
     const fields=new Map<string,string>();
     aliases.set(item.id,fields);
     const children=index.outgoing.get(item.id) ?? [];
+    // One physical field can have both an ORM declaration and SQL evidence.
+    // Resolve only within this table and keep the exact, case-sensitive names.
+    const definitions=new Map<string,Map<string,Item>>();
     for(const edge of children) {
       if(edge.type==="references") references.push(edge);
       if(edge.type!=="has_column") continue;
@@ -76,8 +79,19 @@ export function indexDatabase(index:CatalogIndex,project?:string):Map<string,Tab
       const m=node.storage;
       const name=m?.name ?? node.label;
       if(m?.property) fields.set(m.property,name);
-      table.columns.push({item:node,name,property:m?.property,type:m?.type,nullable:m?.nullable,
-        primary:!!m?.primary,unique:!!m?.unique});
+      const sources=definitions.get(name) ?? new Map<string,Item>();
+      sources.set(node.id,node);
+      definitions.set(name,sources);
+    }
+    for(const [name,sources] of definitions) {
+      const all=[...sources.values()];
+      const node=all.find(n=>n.file?.toLowerCase().endsWith(".sql")) ?? all[0];
+      const property=all.find(n=>n.storage?.property && n.storage.property!==name)?.storage?.property;
+      const nullable=new Set(all.flatMap(n=>n.storage?.nullable ?? []));
+      table.columns.push({item:node,definitions:all.length>1 ? all : undefined,name,
+        property:property ?? node.storage?.property,type:node.storage?.type ?? all.find(n=>n.storage?.type)?.storage?.type,
+        nullable:nullable.size===1 ? [...nullable][0] : undefined,
+        primary:all.some(n=>n.storage?.primary),unique:all.some(n=>n.storage?.unique)});
     }
     const addKey=(node:Item|undefined,kind:"index"|"constraint")=>{
       if(!node || node.type!==kind) return;

@@ -7,7 +7,7 @@ import { branching } from "./fixtures/branching.mjs";
 export async function checkBranches(browser,out) {
   const {outputPath}=await scanSource(branching);
   const base=pathToFileURL(resolve(outputPath,"viewer/flow.html")).href;
-  const page=await browser.newPage({offline:true,viewport:{width:1280,height:720},reducedMotion:"reduce"});
+  const page=await browser.newPage({locale:"ru-RU",offline:true,viewport:{width:1280,height:720},reducedMotion:"reduce"});
   const button = name=>page.getByRole("button",{name,exact:true});
   const errors=[];
   page.setDefaultTimeout(6200);

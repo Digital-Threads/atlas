@@ -18,7 +18,7 @@ await mkdir(output,{recursive:true});
 const browser=await chromium.launch({executablePath:process.env.ATLAS_CHROMIUM_PATH});
 
 async function measure(url,mode,count,scene) {
-  const page=await browser.newPage({offline:mode==="file",viewport:{width:1280,height:720},reducedMotion:"reduce"});
+  const page=await browser.newPage({locale:"ru-RU",offline:mode==="file",viewport:{width:1280,height:720},reducedMotion:"reduce"});
   const errors=[];
   page.setDefaultTimeout(7000);
   page.on("pageerror",e=>errors.push(e.message));

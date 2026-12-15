@@ -1,3 +1,4 @@
+import { NEST_CONFIDENCE_THRESHOLD } from "../detector/stack-detector.js";
 import { humanSchedule, standaloneSchedules } from "./schedules.js";
 import { migrationFacts } from "../core/data-history.js";
 import { readSql, splitTopLevel, matchingParen, clickHouseMetadata, type Script } from "./sql-history.js";
@@ -36,8 +37,10 @@ export class ProjectAdapter implements ArchitectureAdapter {
     const addNode: AddNode = (node) => {
       const existing = nodes.get(node.id);
       if (node.type === "table" && existing?.sourceLocation && !node.sourceLocation) return;
+      // A job reference carries the workflow filename, not its declared title.
+      const declaration = node.type === "workflow" && node.metadata?.reusable && existing?.metadata?.triggers ? existing : undefined;
       nodes.set(node.id, {
-        ...existing, ...node, metadata: { ...existing?.metadata, ...node.metadata },
+        ...existing, ...node, ...declaration, metadata: { ...existing?.metadata, ...node.metadata },
       });
     };
     const addEdge: AddEdge = (from, to, type, metadata) => {
@@ -48,43 +51,41 @@ export class ProjectAdapter implements ArchitectureAdapter {
 
     const packageFile = context.files.find((file) => file.path === "package.json");
     const packageText = packageFile ? await contentOf(packageFile) : "";
-    const nest = context.detectedStacks.some(s=>s.name==="nestjs" && s.confidence>=0.35);
+    const nest = context.detectedStacks.some(s => s.name === "nestjs" && s.confidence >= NEST_CONFIDENCE_THRESHOLD);
     const clickHouseProject = /@clickhouse\/client|clickhouse-js|clickhouse/i.test(packageText);
 
-    await Promise.all([
-      forEachConcurrent(context.files.filter((item) => item.extension === ".env"), 16, async (file) => {
-        parseEnvironmentContract(file, await contentOf(file), addNode, addEdge);
-      }),
-      forEachConcurrent(context.files.filter((item) => item.extension === ".sql" || isMigrationFile(item)), 16, async (file) => {
-        const content = await contentOf(file);
-        const fragments = file.extension === ".sql"
-          ? readSql(content, /[._]down\.sql$/i.test(file.path) ? "down" : "up")
-          : readScript(file.path, content, true);
-        parseSqlFile(file, fragments, clickHouseProject, addNode, addEdge);
-      }),
-      forEachConcurrent(context.files.filter((item) => [".ts", ".js"].includes(item.extension)), 16, async (file) => {
-        const content = await contentOf(file);
-        if (!nest && /@(Cron|Interval|Timeout)\s*\(/.test(content) && !isTestSource(file.path)) {
-          standaloneSchedules(file.path, content, addNode, addEdge);
+    // Shared IDs merge evidence from multiple files. Read in parallel but
+    // apply in stable path order, with only one batch of contents in memory.
+    const files = context.files.filter(isProjectConfig).sort((a,b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+    const batchSize = 24;
+    for (let offset = 0; offset < files.length; offset += batchSize) {
+      const batch = files.slice(offset, offset + batchSize);
+      const contents = await Promise.all(batch.map(contentOf));
+      for (const [i, file] of batch.entries()) {
+        const content = contents[i];
+        if (file.extension === ".env") {
+          parseEnvironmentContract(file, content, addNode, addEdge);
+        } else if (file.extension === ".sql") {
+          const script = readSql(content, /[._]down\.sql$/i.test(file.path) ? "down" : "up");
+          parseSqlFile(file, script, clickHouseProject, addNode, addEdge);
+        } else if (file.extension === ".ts" || file.extension === ".js") {
+          if (!nest && /@(Cron|Interval|Timeout)\s*\(/.test(content) && !isTestSource(file.path)) {
+            standaloneSchedules(file.path, content, addNode, addEdge);
+          }
+          const migration = isMigrationFile(file);
+          if (migration || (/CREATE\s+(?:MATERIALIZED\s+VIEW|TABLE)|ALTER\s+TABLE/i.test(content) && /clickhouse|MergeTree|PARTITION\s+BY/i.test(content))) {
+            parseSqlFile(file, readScript(file.path, content, migration), !migration || clickHouseProject, addNode, addEdge);
+          }
+        } else if (isWorkflowFile(file.path)) {
+          parseWorkflow(file, content, addNode, addEdge, warnings);
+        } else if (file.extension.startsWith("dockerfile")) {
+          parseDockerfile(file, content, context.projectRoot, addNode, addEdge);
+        } else {
+          if (isComposeFile(file.path, content)) parseCompose(file, content, addNode, addEdge, warnings);
+          if (isKubernetesFile(file.path, content)) parseKubernetes(file, content, addNode, addEdge, warnings);
         }
-
-        if (!isMigrationFile(file) && /CREATE\s+(?:MATERIALIZED\s+VIEW|TABLE)|ALTER\s+TABLE/i.test(content) && /clickhouse|MergeTree|PARTITION\s+BY/i.test(content)) {
-          parseSqlFile(file, readScript(file.path, content, false), true, addNode, addEdge);
-        }
-      }),
-      forEachConcurrent(context.files.filter((item) => isWorkflowFile(item.path)), 8, async (file) => {
-        parseWorkflow(file, await contentOf(file), addNode, addEdge, warnings);
-      }),
-      forEachConcurrent(context.files.filter((item) => item.extension.startsWith("dockerfile")), 8, async (file) => {
-        parseDockerfile(file, await contentOf(file), context.projectRoot, addNode, addEdge);
-      }),
-      forEachConcurrent(context.files.filter((item) => [".yml", ".yaml", ".tpl"].includes(item.extension)), 8, async (file) => {
-        const content = await contentOf(file);
-        if (isWorkflowFile(file.path)) return;
-        if (isComposeFile(file.path, content)) parseCompose(file, content, addNode, addEdge, warnings);
-        if (isKubernetesFile(file.path, content)) parseKubernetes(file, content, addNode, addEdge, warnings);
-      }),
-    ]);
+      }
+    }
 
     // Only link destructive actions to an actual declaration in the project.
     for (const node of nodes.values()) {
@@ -105,18 +106,6 @@ export class ProjectAdapter implements ArchitectureAdapter {
     resolveInfrastructureEdges(nodes, edges);
     return { nodes: [...nodes.values()], edges, warnings };
   }
-}
-
-async function forEachConcurrent<T>(items: T[], concurrency: number, worker: (item: T) => Promise<void>): Promise<void> {
-  let cursor = 0;
-  const workerCount = Math.max(1, Math.min(concurrency, items.length || 1));
-  await Promise.all(Array.from({ length: workerCount }, async () => {
-    while (cursor < items.length) {
-      const index = cursor;
-      cursor += 1;
-      await worker(items[index]);
-    }
-  }));
 }
 
 function isProjectConfig(file: ScannedFile): boolean {

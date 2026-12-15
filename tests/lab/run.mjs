@@ -115,7 +115,7 @@ try {
         const long=series&&id==="dense";
         let metrics;
         for(let i=0;i<(long?20:1);i++){
-          const page=await browser.newPage({viewport:{width:1280,height:720},offline:mode==="file"});
+          const page=await browser.newPage({locale:"ru-RU",viewport:{width:1280,height:720},offline:mode==="file"});
           page.setDefaultTimeout(5000);
           page.on("request",r=>{if(!r.url().startsWith(url))errors.push(r.url());});
           page.on("pageerror",e=>errors.push(String(e)));

@@ -1,22 +1,25 @@
+import { msg } from "./i18n";
+import { ProjectMap } from "./project-map";
 import { Graphic, focusPanel } from "./graphic";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Background, MarkerType, MiniMap, Position, ReactFlow, type Edge, type Node, type ReactFlowInstance, type Viewport } from "@xyflow/react";
 import type { CatalogIndex, Item } from "../src/core/impact";
+import type { WorkspaceLink } from "../src/core/types";
 import type { RequestIndex } from "../src/core/request-flow";
-import type { Page } from "./catalog";
+import type { Page, Move } from "./catalog";
 import { Icon } from "./icon";
 import { Button, IconButton, Select } from "./ui";
 import { kinds } from "./labels";
 import { LinkFacts } from "./link-facts";
-import { groupsOf, neighborhood, objectLinks, serviceLinks, type Connection } from "./topology";
+import { callSite, serviceTitle, groupsOf, neighborhood, objectLinks, serviceLinks, type Connection } from "./topology";
 import "./architecture.css";
 
 interface Props {
   index: RequestIndex;
   catalog: CatalogIndex;
   page: Page;
-  move: (page:Page)=>void;
-  visit: (item:Item, line?:number)=>void;
+  move: Move;
+  visit: (item:Item, line?:number, via?:WorkspaceLink)=>void;
   choose: (route:string, step:number)=>void;
 }
 
@@ -36,10 +39,13 @@ export function ArchitectureMap(props:Props) {
   const item = !workspace && focus ? catalog.nodes.get(focus) : undefined;
   const links = useMemo(() => !focus ? [] : workspace ? serviceLinks(workspace,focus) : objectLinks(catalog,focus),
     [catalog,workspace,focus]);
-  if (!focus || (!project && !item)) return <div className="lib-empty">Объект отсутствует в этом снимке.
-    <Button variant="link" onClick={() => move({tab:"home"})}>К обзору</Button></div>;
+  if(workspace && !page.pick && page.mode!=="links" &&
+    (page.mode==="projects" || workspace.discovered!==undefined || !workspace.links.some(l=>l.status==="linked"))) {
+    return <ProjectMap ws={workspace} {...{index,catalog,page,move,choose:props.choose}}/>;
+  }
+  if (!focus || (!project && !item)) return <div className="lib-empty">{msg("Объект отсутствует в этом снимке.")}<Button variant="link" onClick={() => move({tab:"home"})}>{msg("К обзору")}</Button></div>;
   return <MapView key={focus} {...props} links={links} item={item} focus={focus}
-    caption={item ? kinds[item.type] ?? item.type : project && project.available ? "Сервис" : "Недоступен"}/>;
+    caption={item ? kinds[item.type] ?? item.type : project && project.available ? (project.applications.length>1 ? msg("Проект") : msg("Сервис")) : msg("Недоступен")}/>;
 }
 
 function Measure({box,resize}:{box:{current:HTMLDivElement|null};resize:(size:{w:number;h:number})=>void}) {
@@ -78,7 +84,7 @@ function MapView({ links, item, focus, caption, index, catalog, move, choose, vi
   const dx = vertical ? width + 14 : Math.min(320,(size.w-width-42)/2);
   const dy = vertical ? Math.max(100,Math.min(150,(size.h-height-34)/2)) : Math.min(116, Math.max(84,(size.h-height-36)/Math.max(1,busiest-1)));
   const origin = item && page.from ? catalog.nodes.get(page.from) : undefined;
-  const home = {tab:"map",root:item?.id,project:item ? undefined : focus,from:origin?.id};
+  const home = {tab:"map",mode:"links",root:item?.id,project:item ? undefined : focus,from:origin?.id};
   function pick(link?:Connection) {
     move({...home,group:page.group,pick:link?.id ?? "center"});
   }
@@ -111,7 +117,7 @@ function MapView({ links, item, focus, caption, index, catalog, move, choose, vi
     targetPosition:vertical ? Position.Top : Position.Left};
   const nodes:Node[]=[{
     ...shared,id:"center",position:{x:-width/2,y:-height/2},className:"atlas-core",selected:!chosen,
-    ariaLabel:"В центре · "+title,
+    ariaLabel:(msg("В центре ·")+" ")+title,
     data:{label:<div className="topo-node" title={title}>
       <div><Icon name={item ? "call" : "center"} size={16}/>{caption}</div><strong>{title}</strong>
     </div>},
@@ -126,15 +132,19 @@ function MapView({ links, item, focus, caption, index, catalog, move, choose, vi
     const sign = v.incoming ? -1 : 1;
     const hovered = hover===id || hover===edge || hover==="center";
     const color = v.uncertain ? "var(--inference)" : active || hovered ? "var(--accent)" : "var(--edge)";
-    const direction = v.incoming ? "Входящая" : "Исходящая";
-    const label = [direction,v.title,v.caption,v.group.length>1 ? v.group.length : ""].join(" ").trim();
+    const direction = v.incoming ? msg("Входящая") : msg("Исходящая");
+    const state=first.link?.protocol==="http" ?
+      first.link.status==="linked" ? msg("Есть обработчик") : first.link.status==="external" ? msg("Внешний API") :
+      first.link.collection ? msg("Регистрация") : first.link.addressPath ? msg("Сверить путь") :
+      first.link.reason==="dynamic_path" ? msg("Путь в коде") : msg("Проверить") : undefined;
+    const label = [direction,v.title,state,v.caption,v.group.length>1 ? v.group.length : ""].filter(Boolean).join(" ");
     picks.set(id,first);
     picks.set(edge,first);
     const position = {x:(vertical ? v.slot : sign)*dx-width/2,y:(vertical ? sign : v.slot)*dy-height/2};
     nodes.push({...shared,id,position,selected:active,className:v.uncertain ? "guess" : "",
       ariaLabel:label,data:{label:<div className="topo-node" title={label}>
         <div><Icon name={v.uncertain ? "external" : first.link?.channel ? "publish" : "handler"} size={16}/>
-          <span>{v.caption}</span>{v.group.length>1 && <b>{v.group.length}</b>}</div><strong>{v.title}</strong>
+          <span>{state ?? v.caption}</span>{v.group.length>1 && <b>{v.group.length}</b>}</div><strong>{v.title}</strong>
       </div>}});
     edges.push({id:edge,source:v.incoming?id:"center",target:v.incoming?"center":id,interactionWidth:24,
       ariaLabel:v.label+" · "+label,label:v.label.length<14 ? v.label : "→",className:active?"chosen":"",
@@ -153,7 +163,9 @@ function MapView({ links, item, focus, caption, index, catalog, move, choose, vi
   }
   const peer = chosen?.item;
   const endpoint = peer ?? item;
-  const destination = chosen?.link?.status !== "external" && ws?.projects.find(p=>p.id === chosen?.peer);
+  const otherProject=chosen?.link && (chosen.incoming ? chosen.link.source : chosen.link.destination);
+  const destination = otherProject && otherProject!==focus && chosen?.link?.status !== "external" &&
+    ws?.projects.find(p=>p.id===otherProject);
   const source = chosen?.edge?.from ?? chosen?.link?.caller ?? item?.id;
   const target = chosen?.edge?.to ?? chosen?.link?.handler ?? chosen?.link?.channel?.id;
   const route = item && index.routes.find(r=>r.id===item.id);
@@ -161,15 +173,15 @@ function MapView({ links, item, focus, caption, index, catalog, move, choose, vi
     <div className="topo-main">
       <div className="topo-heading">
         {item ? <Button variant="link" onClick={()=>visit(item)}><Icon name="file"/><span>{title}</span></Button> :
-          <Select label="Сервис в центре" value={focus} onChange={e=>move({tab:"map",project:e.target.value})}>
-            {ws?.projects.map(p=><option key={p.id} value={p.id}>{p.id}{p.available?"":" · недоступен"}</option>)}
+          <Select label={msg("Сервис в центре")} value={focus} onChange={e=>move({tab:"map",mode:"links",project:e.target.value})}>
+            {ws?.projects.map(p=><option key={p.id} value={p.id}>{p.id}{p.available?"":(" "+msg("· недоступен"))}</option>)}
           </Select>}
-        {item && ws && <Button variant="outline" onClick={()=>move({tab:"map",project:item.project})}>Сервисы</Button>}
-        {route && <Button variant="outline" onClick={()=>choose(route.id,0)}><Icon name="play"/>Открыть путь</Button>}
-        {firstHidden ? <Button variant="link" className="topo-more" onClick={()=>pick(firstHidden)}>Ещё {total-visible.length}<Icon name="right"/></Button>
-          : <span>Связей {links.length}</span>}
+        {item && ws && <Button variant="outline" onClick={()=>move({tab:"map",project:item.project})}>{msg("Сервисы")}</Button>}
+        {route && <Button variant="outline" onClick={()=>choose(route.id,0)}><Icon name="play"/>{msg("Открыть путь")}</Button>}
+        {firstHidden ? <Button variant="link" className="topo-more" onClick={()=>pick(firstHidden)}>{msg("Ещё")+" "}{total-visible.length}<Icon name="right"/></Button>
+          : <span>{msg("Связей")+" "}{links.length}</span>}
       </div>
-      <Graphic label="К связям на карте" onRead={()=>focusPanel(panel.current)}>
+      <Graphic label={msg("К связям на карте")} onRead={()=>focusPanel(panel.current)}>
       <Measure box={box} resize={setSize}/>
       <div className="topo-chart" ref={box}
         onFocusCapture={e=>setHover((e.target as Element).closest("[data-id]")?.getAttribute("data-id") ?? undefined)}
@@ -182,54 +194,59 @@ function MapView({ links, item, focus, caption, index, catalog, move, choose, vi
       }}>
         {size.w>0 && <ReactFlow id="topology" nodes={nodes} edges={edges} onInit={setFlow}
           nodesConnectable={false} nodesDraggable={false} deleteKeyCode={null} autoPanOnNodeFocus={false}
-          minZoom={1} maxZoom={1.8} onMove={(_,v)=>setZoom(v.zoom)}
+          minZoom={.1} maxZoom={1.8} onMove={(_,v)=>setZoom(v.zoom)}
           onNodeMouseEnter={(_,node)=>setHover(node.id)} onNodeMouseLeave={()=>setHover(undefined)}
           onMoveEnd={(event,v)=>{if(event) remember(v);}}
           onNodeClick={(_,node)=>pick(picks.get(node.id))} onEdgeClick={(_,edge)=>pick(picks.get(edge.id))}>
           <Background id="topo-dots" gap={20} size={1.1} color="var(--grid)"/>
           {!vertical && (zoom>1 || visible.length>4) && <MiniMap pannable zoomable position="top-left"
-            bgColor="var(--surface)" maskColor="var(--mini-mask)" ariaLabel="Мини-карта связей"
+            bgColor="var(--surface)" maskColor="var(--mini-mask)" ariaLabel={msg("Мини-карта связей")}
             nodeColor={n=>n.selected?"var(--accent)":"var(--mini-node)"} style={{width:104,height:64}}/>}
         </ReactFlow>}
       </div>
       <div className="map-tools">
-        <IconButton name="minus" label="Уменьшить карту" disabled={zoom<=1} onClick={()=>locate(Math.max(1,zoom-.2),nodes[0])}/>
-        <Button aria-label="Вернуть центр" onClick={()=>locate(1,nodes[0])}>{Math.round(zoom*100)}%</Button>
-        <IconButton name="plus" label="Увеличить карту" disabled={zoom>=1.8} onClick={()=>locate(Math.min(1.8,zoom+.2),nodes[0])}/>
-        <span/><IconButton name="center" label="Найти выбранный объект" onClick={()=>locate(zoom)}/>
+        <IconButton name="minus" label={msg("Уменьшить карту")} disabled={zoom<=.1} onClick={()=>locate(Math.max(.1,zoom-.2),nodes[0])}/>
+        <Button aria-label={msg("Вернуть центр")} onClick={()=>locate(1,nodes[0])}>{Math.round(zoom*100)}%</Button>
+        <IconButton name="plus" label={msg("Увеличить карту")} disabled={zoom>=1.8} onClick={()=>locate(Math.min(1.8,zoom+.2),nodes[0])}/>
+        <span/><IconButton name="center" label={msg("Найти выбранный объект")} onClick={()=>locate(zoom)}/>
       </div>
       </Graphic>
     </div>
-    <div className="topo-panel" tabIndex={-1} ref={panel} role="region" aria-label="Связи на карте">
+    <div className="topo-panel" tabIndex={-1} ref={panel} role="region" aria-label={msg("Связи на карте")}>
       <div className="topo-context" aria-live="polite">
         <div>{chosen ? <><span className="lib-type">{chosen.kind}</span>
-          {chosen.incoming ? "Входящая связь" : "Исходящая связь"}</> : caption}</div>
-        <h2>{chosen ? (chosen.incoming ? chosen.peer+" → "+title : title+" → "+chosen.peer) : title}</h2>
+          {chosen.link?.applications ? (msg("В проекте")+" ")+chosen.link.source :
+            chosen.incoming ? msg("Входящая связь") : msg("Исходящая связь")}</> : caption}</div>
+        <h2>{chosen?.link ? serviceTitle(chosen.link) :
+          chosen ? (chosen.incoming ? chosen.peer+" → "+title : title+" → "+chosen.peer) : title}</h2>
       </div>
       {origin && endpoint && <div className="topo-points" role="status">
-        <div><b>А</b><span>{origin.label}</span>
-          <IconButton name="close" label="Отменить выбор начала" onClick={()=>move({...page,from:undefined})}/></div>
-        <div><b>Б</b><span>{endpoint.label}</span></div>
-        <small>Выберите цель на карте или перенесите соседний объект в центр.</small>
+        <div><b>{msg("А")}</b><span>{origin.label}</span>
+          <IconButton name="close" label={msg("Отменить выбор начала")} onClick={()=>move({...page,from:undefined})}/></div>
+        <div><b>{msg("Б")}</b><span>{endpoint.label}</span></div>
+        <small>{msg("Выберите цель на карте или перенесите соседний объект в центр.")}</small>
       </div>}
       <div className="topo-actions">
+        {ws && <Button variant="outline" onClick={()=>move({tab:"map",mode:"projects"})}>
+          <Icon name="grid"/>{msg("Все проекты ·")+" "}{ws.projects.length}</Button>}
         {chosen && selectedGroup && selectedGroup.length>1 &&
           <Button variant="outline" aria-expanded={!!expanded} onClick={()=>move({...home,pick:chosen.id,group:expanded?undefined:chosen.group})}>
-            <Icon name={expanded?"minus":"plus"}/>{expanded?"Свернуть":"Раскрыть"} · {selectedGroup.length}</Button>}
-        {chosen && (destination || peer) && <Button variant="outline" onClick={()=>move({tab:"map",root:peer?.id,from:origin?.id,project:destination?destination.id:undefined})}>
-          <Icon name="center"/>В центр</Button>}
+            <Icon name={expanded?"minus":"plus"}/>{expanded?msg("Свернуть"):msg("Раскрыть")} · {selectedGroup.length}</Button>}
+        {chosen && (destination || peer) && <Button variant="outline" onClick={()=>move({tab:"map",mode:"links",root:peer?.id,from:origin?.id,project:destination?destination.id:undefined,pick:destination ? chosen.id : undefined})}>
+          <Icon name="center"/>{msg("В центр")}</Button>}
         {endpoint && (origin ?
           <Button variant="primary" onClick={()=>move({tab:"path",from:origin.id,to:endpoint.id})}>
-            <Icon name="path"/>Построить путь</Button> :
+            <Icon name="path"/>{msg("Построить путь")}</Button> :
           <Button variant="outline" onClick={()=>move({...page,from:endpoint.id})}>
-            <Icon name="path"/>Начать здесь</Button>)}
-        {!origin && source && (target || !item) && <Button variant="outline" onClick={()=>move({tab:"path",from:source,to:target})}>
-          <Icon name="path"/>{target?"Между точками":"Путь отсюда"}</Button>}
-        {!chosen && !item && <Button variant="link" onClick={()=>move({tab:"home",project:focus})}>Обзор проекта</Button>}
+            <Icon name="path"/>{msg("Начать здесь")}</Button>)}
+        {!origin && source && (target || !item) && <Button variant="outline" onClick={()=>move({tab:"path",from:source,to:target},false,
+          chosen?.link ? {back:"К связи",title:serviceTitle(chosen.link)} : undefined)}>
+          <Icon name="path"/>{target?msg("Между точками"):msg("Путь отсюда")}</Button>}
+        {!chosen && !item && <Button variant="link" onClick={()=>move({tab:"home",project:focus})}>{msg("Обзор проекта")}</Button>}
       </div>
       {chosen?.link && <LinkFacts detail={chosen.link} {...{catalog,visit,choose}}/>}
       {item && <div className="topo-object">
-        {chosen?.uncertain && <p>Предположение по коду или конфигурации</p>}
+        {chosen?.uncertain && <p>{msg("Предположение по коду или конфигурации")}</p>}
         {chosen?.edge?.detail && <p>{chosen.edge.detail}</p>}
         {[item,...(peer?[peer]:[])].map((target,i)=>{
           const line=target.id===chosen?.edge?.from && chosen.edge.lines?.[0] || target.line;
@@ -237,12 +254,13 @@ function MapView({ links, item, focus, caption, index, catalog, move, choose, vi
             {target.file ?? target.label}{line && " · L"+line}</Button>;
         })}
       </div>}
-      {!links.length && <p className="lib-empty">{item?"У объекта нет связей в снимке.":"Переходов между сервисами не найдено. Проверьте привязки клиентов и доступность проектов в обзоре."}</p>}
-      {!!links.length && <div className="topo-list"><h3>Все связи <small>{links.length}</small></h3>
+      {!links.length && <p className="lib-empty">{item?msg("У объекта нет связей в снимке."):msg("Переходов между сервисами не найдено. Проверьте привязки клиентов и доступность проектов в обзоре.")}</p>}
+      {!!links.length && <div className="topo-list"><h3>{msg("Все связи")+" "}<small>{links.length}</small></h3>
         {links.slice(0,limit).map(l=><Button key={l.id} className="lib-row" aria-pressed={chosen===l} onClick={()=>pick(l)}>
-          <Icon name={l.incoming?"left":"right"}/><span>{l.peer}
-          <small>{l.kind} · {l.caption}{l.uncertain && " · ?"}</small></span></Button>)}
-        {links.length>limit && <Button variant="link" onClick={()=>setLimit(limit+24)}>Показать ещё</Button>}
+          <Icon name={l.incoming?"left":"right"}/><span>{l.link?.applications ? serviceTitle(l.link) : l.peer}
+          <small>{l.kind} · {l.caption}{l.link?.status==="external" ? (" "+msg("· Внешний сервис")) : l.uncertain ? (" "+msg("· Проверить")) : l.link ? (" "+msg("· Связь найдена")) : ""}</small>
+          {l.link?.applications && <small>{callSite(l.link)}</small>}</span></Button>)}
+        {links.length>limit && <Button variant="link" onClick={()=>setLimit(limit+24)}>{msg("Показать ещё")}</Button>}
       </div>}
     </div>
   </div>;

@@ -6,7 +6,7 @@ import { p95, frame } from "./exercise.mjs";
 export async function measureDemo(browser,url,step){
   const records=[];
   for(let i=0;i<20;i++){
-    const page=await browser.newPage({viewport:{width:1280,height:720},reducedMotion:"reduce"});
+    const page=await browser.newPage({locale:"ru-RU",viewport:{width:1280,height:720},reducedMotion:"reduce"});
     const errors=[];
     page.setDefaultTimeout(6000);
     page.on("pageerror",e=>errors.push(e.message));

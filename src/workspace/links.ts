@@ -6,11 +6,11 @@ import type { WorkspaceCheck } from "./check.js";
 
 type Target = { client: string } & (
   { protocol: "grpc"; service: string; rpc: string; unknownService?: boolean } |
-  { protocol: "http"; verb: string; path: string; graphql?: { type?:string; field?:string } }
+  { protocol: "http"; verb: string; path: string; dynamic?: boolean; configuredRoot?:boolean; graphql?: { type?:string; field?:string } }
 );
 
 export function belongs(node: GraphNode, app: string, project: WorkspaceCheck["projects"][number]) {
-  const names = node.metadata?.apps;
+  const names = node.metadata?.bindingApps ?? node.metadata?.apps;
   if (Array.isArray(names)) return names.length === 1 && names[0] === app;
   const folder = node.file?.match(/^[^/]+\/(?:apps|services)\/([^/]+)\//)?.[1];
   if (folder) return folder === app;
@@ -58,7 +58,8 @@ export function resolveLinks(builder: GraphBuilder, check: WorkspaceCheck, locks
       link.endpoint=target.path;
     }
     const bindings = clients.filter(b=>b.protocol===link.protocol);
-    if (bindings.length !== 1) return "missing_binding";
+    const dynamic=target.protocol==="http" && target.dynamic;
+    if (bindings.length !== 1) return dynamic && !target.configuredRoot ? "dynamic_path" : "missing_binding";
     const binding = bindings[0];
     if (link.protocol==="graphql") {
       if (link.endpoint!==binding.path) return "endpoint_mismatch";
@@ -69,8 +70,10 @@ export function resolveLinks(builder: GraphBuilder, check: WorkspaceCheck, locks
       link.status = "external";
       return;
     }
+    if(dynamic && (!target.configuredRoot || !binding.basePath)) return "dynamic_path";
     const [project, app] = binding.target!.split("/");
     link.destination = project;
+    if (project===link.source) link.applications={from:binding.from.split("/")[1],to:app};
     const member = members.get(project)!;
     let candidates: GraphNode[];
     if (target.protocol === "grpc") {
@@ -113,7 +116,9 @@ export function resolveLinks(builder: GraphBuilder, check: WorkspaceCheck, locks
           declared && /^\d+\.\d+\.\d+$/.test(declared.requested) && declared.requested!==local.version))) return "installed_conflict";
       if (local?.files.has(definition.sourceLocation.file) && !operation) return "missing_client_operation";
       if (comparison==="different") return "schema_changed";
-      if (dependencies.some(p=>p.consumer===project && p.status!=="match")) return "unknown_version";
+      const receiver=dependencies.find(p=>p.consumer===project);
+      if (receiver?.status==="mismatch") return "version_mismatch";
+      if (receiver?.status==="unknown") return "unknown_version";
       if (!local && declared?.status==="unknown") return "unknown_version";
       if (comparison!=="identical" && (declared?.status==="mismatch" ||
           (owner.version && (local?.version ?? installed) && owner.version!==(local?.version ?? installed)))) return "version_mismatch";
@@ -130,6 +135,12 @@ export function resolveLinks(builder: GraphBuilder, check: WorkspaceCheck, locks
       candidates=entries.flatMap(entry=>handlers.get(entry.id) ?? []);
     } else {
       let path = target.path;
+      if(binding.basePath) {
+        const suffix=target.configuredRoot ? "" : target.path;
+        path=(binding.basePath==="/" && suffix ? "" : binding.basePath)+suffix;
+        link.addressPath={base:binding.basePath,suffix,path};
+        link.operation=target.verb+" "+path;
+      }
       if (binding.rewrite) {
         const {from,to} = binding.rewrite;
         if (from !== "/" && path !== from && !path.startsWith(from + "/")) return "prefix_mismatch";
@@ -139,14 +150,30 @@ export function resolveLinks(builder: GraphBuilder, check: WorkspaceCheck, locks
       }
       const entries = routes.filter(n => {
         const m = n.metadata!;
-        const scope = m.app as { localName?: string; prefixUnknown?: boolean };
-        return m.projectId === project && scope?.localName === app && !scope.prefixUnknown &&
+        const scope = m.app as { localName?: string; bindingName?: string; prefixUnknown?: boolean };
+        return m.projectId === project && (scope?.bindingName ?? scope?.localName) === app && !scope.prefixUnknown &&
           !m.unknownConstraint && !(m.versions as string[] | undefined)?.length &&
           (!(m.hosts as string[] | undefined)?.length || (m.hosts as string[]).includes(target.client)) &&
           m.httpMethod === target.verb && routeMatches(m.path, path);
       });
+      if(!entries.length && app==="main" && target.verb==="GET" && member.available) {
+        const root=builder.nodes.get(project+"::project:root");
+        const collections=root?.metadata?.collections as NonNullable<WorkspaceLink["collection"]>[] | undefined;
+        const matching=collections?.filter(c=>path==="/api/"+c.slug);
+        if(matching?.length===1) {
+          const {slug,route,registration,schema}=matching[0];
+          const qualify=(site:SourceLocation)=>({...site,file:project+"/"+site.file});
+          link.collection={slug,route:qualify(route),registration:qualify(registration),schema:qualify(schema)};
+          return "collection_registration";
+        }
+      }
       if (entries.length===1) link.entry=entries[0].id;
       candidates=entries.flatMap(r=>handlers.get(r.id) ?? []);
+      if (entries.length>1 && candidates.length<=1) {
+        link.status="ambiguous";
+        link.candidates=entries.map(r=>r.id).sort();
+        return "multiple_routes";
+      }
     }
     if (!member.available) return "missing_project";
     if (!candidates.length) return "missing_handler";
@@ -158,6 +185,7 @@ export function resolveLinks(builder: GraphBuilder, check: WorkspaceCheck, locks
     const handler = candidates[0];
     if (!handler.sourceLocation) return "missing_source";
     link.handler = handler.id;
+    if (target.protocol==="grpc") link.handlerDeclaration=handler.metadata?.serviceDeclaration as WorkspaceLink["handlerDeclaration"];
     link.server = { ...handler.sourceLocation,
       startLine: Number(handler.metadata?.implementationLine ?? handler.sourceLocation.startLine) };
     link.status = "linked";
@@ -169,6 +197,10 @@ export function resolveLinks(builder: GraphBuilder, check: WorkspaceCheck, locks
     if (edge.type !== "connects_to" || !target || !site) continue;
     const link: WorkspaceLink = {
       id: edge.id, caller: edge.from, source: String(builder.nodes.get(edge.from)!.metadata?.projectId),
+      serviceDeclaration:edge.metadata?.serviceDeclaration as WorkspaceLink["serviceDeclaration"],
+      transportMethod:edge.metadata?.transportMethod as string|undefined,
+      transportSite:edge.metadata?.transportSite as SourceLocation|undefined,
+      configuration:edge.metadata?.configuration as WorkspaceLink["configuration"],
       client: target.client, protocol: target.protocol, status: "unresolved",
       operation: target.protocol === "http" ? target.verb + " " + target.path : target.service + "." + target.rpc,
       site: { file: site.file, startLine: site.startLine, endLine: site.endLine },
@@ -176,6 +208,29 @@ export function resolveLinks(builder: GraphBuilder, check: WorkspaceCheck, locks
     const saved=cache.take(link);
     if (saved) Object.assign(link,saved);
     else link.reason = match(edge, target, link);
+    // Hints depend on *all* current projects. Recompute even on a binding
+    // cache hit. They must never populate handler, candidates or graph edges.
+    if (link.status!=="linked" && link.status!=="external") {
+      const caller=builder.nodes.get(edge.from)!;
+      const owner=members.get(link.source)!;
+      const from=owner.applications.filter(a=>belongs(caller,a,owner)).map(a=>owner.id+"/"+a);
+      const configured=check.bindings.filter(b=>b.from.split("/")[0]===link.source &&
+        b.client===link.client && (b.protocol===link.protocol || (target.protocol==="http" && target.graphql && b.protocol==="graphql"))).map(b=>b.from);
+      const path=link.rewrite?.path ?? link.addressPath?.path;
+      const graphql=target.protocol==="http" && target.graphql;
+      const possible=target.protocol==="grpc" ? target.unknownService ? [] : servers.filter(n=>{
+        const g=n.metadata!.grpc as {service:string;rpc:string};
+        return g.service===target.service && g.rpc.replace(/^./,c=>c.toLowerCase())===target.rpc.replace(/^./,c=>c.toLowerCase());
+      }) : graphql ? !graphql.field || !graphql.type ? [] :
+        schema.filter(n=>n.metadata?.operation===graphql.type && n.metadata?.field===graphql.field) :
+        !path && target.dynamic ? [] : routes.filter(n=>n.metadata?.httpMethod===target.verb && routeMatches(n.metadata.path,path ?? target.path));
+      link.review={from,configured:[...new Set(configured)].sort(),
+        possibleEntries:possible.map(n=>n.id).sort(),
+        operation:graphql && graphql.field && graphql.type ? graphql.type+"."+graphql.field : undefined,
+        dynamic:target.protocol==="http" && target.dynamic && !target.configuredRoot || undefined,
+        suffix:target.protocol==="http" && link.configuration && !target.dynamic ? target.path :
+          target.protocol==="http" && target.configuredRoot ? "" : undefined};
+    }
     links.push(link);
     edge.metadata = { ...edge.metadata, workspaceLink: link };
     if (link.contract) {

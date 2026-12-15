@@ -2,6 +2,8 @@ import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import type { DetectedStack, ScannedFile } from "../core/types.js";
 
+export const NEST_CONFIDENCE_THRESHOLD = 0.35;
+
 export async function detectStacks(projectRoot: string, files: ScannedFile[]): Promise<DetectedStack[]> {
   const evidence: string[] = [];
   let score = 0;

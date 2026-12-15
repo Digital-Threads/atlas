@@ -1,17 +1,27 @@
 import { createHash } from "node:crypto";
-import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
-import { dirname } from "node:path";
-import { extname, relative, resolve } from "node:path";
+import { lstat, mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
+import { dirname, isAbsolute, extname, relative, resolve } from "node:path";
 import { exclusions } from "./exclusions.js";
 import createIgnore from "ignore";
-import type { ScannedFile } from "../core/types.js";
+import type { GrpcConstant, ScannedFile } from "../core/types.js";
 
 const ignoredDirectories = new Set([
-  "node_modules", "dist", "build", ".git", "coverage", ".atlas", ".next", ".nuxt",
+  "_secrets", "node_modules", "dist", "build", ".git", "coverage", ".atlas", ".next", ".nuxt",
   ".cache", "tmp", ".tmp", "temp", ".temp", "logs", ".turbo", ".idea", ".vscode",
   ".worktrees", "worktrees", ".pnpm-store", ".yarn", ".nx", ".angular", ".svelte-kit",
   ".output", ".serverless", ".aws-sam", ".parcel-cache", ".vercel", "storybook-static",
 ]);
+export const ignoredDirectory=(name:string)=>ignoredDirectories.has(name);
+
+export async function readIgnore(dir:string) {
+  const rules=createIgnore();
+  const path=resolve(dir,".gitignore");
+  if(!(await lstat(path).catch(()=>undefined))?.isFile())return rules;
+  const source=await readFile(path,"utf8").catch(()=>"");
+  if(source)rules.add(source);
+  return rules;
+}
+
 const supportedExtensions = new Set([
   ".ts", ".js", ".json", ".yml", ".yaml", ".prisma", ".sql", ".tf", ".hcl",
   ".toml", ".sh", ".tpl", ".proto",
@@ -28,6 +38,7 @@ export interface FileScanResult {
 export interface FileScanOptions {
   ignore?: string[];
   ignoredPaths?: string[];
+  discoveryRoot?:string;
   cachePath?: string;
   useCache?: boolean;
   readOnly?: boolean;
@@ -58,13 +69,23 @@ export async function scanFiles(projectRoot: string, options: FileScanOptions = 
   const files: ScannedFile[] = [];
   const candidates: FileCandidate[] = [];
   const excluded = exclusions(options.ignore);
-  const ignoreRules = createIgnore();
+  const ignoreRules=await readIgnore(root);
+  const ancestors:{prefix:string;rules:Awaited<ReturnType<typeof readIgnore>>}[]=[];
+  if(options.discoveryRoot) {
+    const base=resolve(options.discoveryRoot);
+    const rel=relative(base,root).replaceAll("\\","/");
+    if(!rel || rel===".." || rel.startsWith("../") || isAbsolute(rel))throw new Error("Invalid project discovery root.");
+    for(let folder=dirname(root);;folder=dirname(folder)){
+      const prefix=relative(folder,root).replaceAll("\\","/")+"/";
+      ancestors.push({prefix,rules:await readIgnore(folder)});
+      if(folder===base || dirname(folder)===folder)break;
+    }
+  }
+  const inherited=(path:string)=>ancestors.some(({prefix,rules})=>excluded(prefix+path) || rules.ignores(prefix+path));
   let ignored = 0;
   let hashed = 0;
   let reused = 0;
   const manifest = options.useCache === false ? null : await readManifest(options.cachePath);
-  const gitignore = await readFile(resolve(root, ".gitignore"), "utf8").catch(() => "");
-  if (gitignore) ignoreRules.add(gitignore);
   for (const path of options.ignoredPaths ?? []) {
     const normalized = path.replaceAll("\\", "/").replace(/^\.\//, "").replace(/\/$/, "");
     if (normalized && normalized !== "." && !normalized.startsWith("../")) ignoreRules.add(`${normalized}/`);
@@ -83,7 +104,7 @@ export async function scanFiles(projectRoot: string, options: FileScanOptions = 
       const absolutePath = resolve(directory, entry.name);
       const projectPath = relative(root, absolutePath).replaceAll("\\", "/");
       const match = entry.isDirectory() ? `${projectPath}/` : projectPath;
-      if (excluded(match) || ignoreRules.ignores(match)) {
+      if (excluded(match) || inherited(match) || ignoreRules.ignores(match)) {
         ignored += 1;
         continue;
       }
@@ -187,9 +208,10 @@ async function mapConcurrent<T, R>(items: T[], concurrency: number, worker: (ite
   return results;
 }
 
-export function fingerprintFiles(files: ScannedFile[], ignore: string[] = []): string {
+export function fingerprintFiles(files: ScannedFile[], ignore: string[] = [], grpcConstants?: GrpcConstant[]): string {
   const hash = createHash("sha256");
   hash.update(JSON.stringify([...new Set(ignore)].sort()));
+  if (grpcConstants?.length) hash.update(JSON.stringify(grpcConstants));
   for (const file of files) {
     hash.update(file.path);
     hash.update("\0");

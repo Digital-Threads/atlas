@@ -19,7 +19,7 @@ export async function checkDensity(browser,out) {
   const count=(id,direction)=>graph.edges.filter(e=>direction==="incoming"?e.to===id:direction==="outgoing"?e.from===id:e.to===id||e.from===id).length;
   try{
     for(const width of [1280,390,360,768,1024,320,760,1000,1160]){
-      const page=await browser.newPage({viewport:{width,height:width>=1024?720:844},offline:true,reducedMotion:"reduce"});
+      const page=await browser.newPage({locale:"ru-RU",viewport:{width,height:width>=1024?720:844},offline:true,reducedMotion:"reduce"});
       page.setDefaultTimeout(5000);
       const errors=[];
       page.on("pageerror",e=>errors.push(e.message));
@@ -41,6 +41,8 @@ export async function checkDensity(browser,out) {
         assert.equal(await panel.locator("h3").innerText(),items.get(id).label);
         assert.equal(await selected.innerText(),String(count(id,direction)));
         assert.equal(await page.locator(".density").evaluate(el=>el.scrollWidth<=el.clientWidth+1),true);
+        const parts=await panel.locator(".density-kinds b").allTextContents();
+        assert.equal(parts.reduce((sum,value)=>sum+Number(value.replace(/\s/g,"")),0),count(id,direction));
         return id;
       };
       try{
@@ -59,7 +61,12 @@ export async function checkDensity(browser,out) {
         const actual=await cells.evaluateAll(nodes=>nodes.map(n=>[n.dataset.id,Number(n.innerText)]));
         assert.equal(new Set(actual.map(([id])=>id)).size,capacity);
         for(const [id,n] of actual)assert.equal(n,count(id));
-        await verify();
+        const first=await verify();
+        await button("Список").click();
+        assert.equal(await selected.getAttribute("data-id"),first);
+        assert.equal(await selected.locator("strong").evaluate(el=>el.firstChild.textContent),items.get(first).label);
+        await button("Сетка").click();
+        assert.equal(await verify(),first);
         const query=page.getByRole("searchbox",{name:"Поиск по объектам"});
         await query.fill("nonexistent-atlas-object");
         await button("Очистить поиск").click();
@@ -132,7 +139,7 @@ export async function checkDensity(browser,out) {
 }
 
 async function edgeCases(browser,base){
-  const page=await browser.newPage();
+  const page=await browser.newPage({locale:"ru-RU",});
   page.setDefaultTimeout(5000);
   try{
     await page.route("**/catalog-data.js",async route=>{
@@ -157,7 +164,7 @@ async function edgeCases(browser,base){
 }
 
 async function slowCatalog(browser,base,out){
-  const page=await browser.newPage({viewport:{width:390,height:844}});
+  const page=await browser.newPage({locale:"ru-RU",viewport:{width:390,height:844}});
   page.setDefaultTimeout(6500);
   const query=page.getByRole("searchbox",{name:"Поиск по системе"});
   const errors=[];

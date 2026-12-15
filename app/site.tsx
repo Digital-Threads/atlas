@@ -27,7 +27,7 @@ export function Site({examples}:{examples:Example[]}) {
           <div>
             <h2 id="local" tabIndex={-1}>Run locally</h2>
             <p>Start in the root of this Atlas checkout with Node.js 22.13 or newer. The sample uses the same route and source as the demo.</p>
-            <p>Open <a href="http://localhost:4317/flow.html">localhost:4317/flow.html</a>, press Ctrl+K or ⌘K and search for <code>POST /api/users</code>. Press Ctrl+C in the terminal to stop the server.</p>
+            <p>Open <a href="http://localhost:4317/flow.html">localhost:4317/flow.html</a>, select <strong>Find route</strong> and search for <code>POST /api/users</code>. Press Ctrl+C in the terminal to stop the server.</p>
             <p className="privacy"><Icon name="lock" />Keep the generated .atlas folder private. It contains paths and source excerpts.</p>
           </div>
           <QuickStart />

@@ -23,7 +23,7 @@ export async function checkPreviews(browser,out) {
     for(const width of full?[360,1280]:[360,1280,390]){
       const offline=full || width===360;
       const base=offline?file:http;
-      const page=await browser.newPage({offline,viewport:{width,height:width<760?800:720}});
+      const page=await browser.newPage({locale:"ru-RU",offline,viewport:{width,height:width<760?800:720}});
       page.setDefaultTimeout(full?12000:5000);
       const requests=[],errors=[];
       page.on("request",r=>{
@@ -139,7 +139,7 @@ export async function checkPreviews(browser,out) {
       await writeFile(fixture.workspace,JSON.stringify(fixture.manifest));
       const changed=await scanWorkspace(fixture);
       assert.notEqual(changed.graph.workspace.revision,revision);
-      const page=await browser.newPage({offline:true,viewport:{width:390,height:800}});
+      const page=await browser.newPage({locale:"ru-RU",offline:true,viewport:{width:390,height:800}});
       try{
         await page.goto(file+"system.html");
         await page.locator(".lib-wire").waitFor();

@@ -3,6 +3,7 @@ import {readFile,writeFile,rename,symlink} from "node:fs/promises";
 import {resolve} from "node:path";
 import test from "node:test";
 import {scanWorkspace,requestFlow,buildRequestIndex} from "../dist/index.js";
+import {combined} from "./fixtures/combined.mjs";
 import {versions} from "./fixtures/versions.mjs";
 
 test("R30 · the installed RPC survives checkout changes without silently assuming compatibility",async()=>{
@@ -49,4 +50,18 @@ test("R30 · the installed RPC survives checkout changes without silently assumi
   const unknown=await run();
   assert.equal(unknown.link.status,"unresolved");
   assert.equal(unknown.link.reason,"version_mismatch");
+});
+
+test("MS04 · receiver dependency drift is different from an unknown version", async()=>{
+  const {dir,workspace}=await combined();
+  const file=resolve(dir,"catalog/package.json");
+  const pkg=JSON.parse(await readFile(file,"utf8"));
+  for(const [spec,expected] of [["2.0.0","version_mismatch"],["^1.0.0","unknown_version"],["1.0.0",undefined]]) {
+    await writeFile(file,JSON.stringify({...pkg,dependencies:{...pkg.dependencies,"catalog-proto":spec}}));
+    const {graph}=await scanWorkspace({workspace});
+    const link=graph.workspace.links.find(l=>l.protocol==="grpc");
+    assert.equal(link.reason,expected);
+    assert.equal(link.status,expected?"unresolved":"linked");
+    assert.equal(Boolean(link.handler),!expected);
+  }
 });

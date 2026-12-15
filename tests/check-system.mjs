@@ -13,8 +13,8 @@ const location=output=>pathToFileURL(resolve(output,"viewer/system.html")).href;
 const path="tab=path&from=inventory::route:POST:/api/users&to=inventory::table:User";
 const database="tab=data&root=inventory::table:User";
 const pages=[
-  ["home",".lib-wire"],["map",".topo-chart .react-flow__node"],["path",".journey-pair"],
-  ["code",".lib-results button"],["flows",".lib-results button"],["data",".db-scene .db-card"],
+  ["home",".lib-wire"],["modules",".module-list .lib-results button"],["flows",".lib-results button"],
+  ["code",".lib-results button"],["data",".db-scene .db-card"],["map",".topo-chart .react-flow__node"],["path",".journey-pair"],
   ["infra",".ops .data-list [data-id]"],["quality",".quality .data-list [data-id]"],["saved",".lib-results"],
 ];
 
@@ -22,7 +22,7 @@ export async function checkSystem(browser,out,viewer,host) {
   await checkReturn(browser,out,viewer);
   for(const offline of [true,false]) {
     const width=offline?390:1280;
-    const page=await browser.newPage({offline,viewport:{width,height:offline?844:720},reducedMotion:"reduce"});
+    const page=await browser.newPage({locale:"ru-RU",offline,viewport:{width,height:offline?844:720},reducedMotion:"reduce"});
     page.setDefaultTimeout(5000);
     const errors=[];
     page.on("request",r=>{if(!r.url().startsWith("file:") && !r.url().startsWith(host)) errors.push("Network");});
@@ -138,7 +138,7 @@ export async function checkSystem(browser,out,viewer,host) {
       await page.locator(".steps button").last().click();
       await page.locator("aside .source").waitFor();
       assert.deepEqual(errors,[]);
-      console.log("R19 one snapshot, nine sections, recovery and four text fallbacks",width);
+      console.log("R19 one snapshot, ten sections, recovery and four text fallbacks",width);
     } catch(e) {
       await page.screenshot({path:resolve(out,"system-error.png")});
       console.log(errors);
@@ -150,7 +150,7 @@ export async function checkSystem(browser,out,viewer,host) {
 }
 
 async function checkRecovery(browser,viewer) {
-  const page=await browser.newPage({offline:true});
+  const page=await browser.newPage({locale:"ru-RU",offline:true});
   page.setDefaultTimeout(5000);
   const errors=[];
   page.on("pageerror",e=>errors.push(e.message));
@@ -179,7 +179,7 @@ async function checkRecovery(browser,viewer) {
 }
 
 async function checkCoverage(browser,out) {
-  const page=await browser.newPage({offline:true,viewport:{width:1280,height:720}});
+  const page=await browser.newPage({locale:"ru-RU",offline:true,viewport:{width:1280,height:720}});
   page.setDefaultTimeout(5000);
   const root=await mkdtemp(resolve(tmpdir(),"atlas-overview-"));
   try {
@@ -201,7 +201,7 @@ async function checkCoverage(browser,out) {
     await page.locator(".lib-results button").first().waitFor();
     assert.equal(await page.locator(".lib-results button").count(),3);
     await page.locator(".lib-results button").filter({hasText:"Mutation save"}).click();
-    await page.getByRole("button",{name:"Открыть путь",exact:true}).click();
+    await page.getByRole("button",{name:"Разобрать запрос",exact:true}).click();
     await page.locator(".steps button").nth(1).click();
     await page.locator(".line.current[data-line='5']").filter({hasText:"write()"}).waitFor();
     const queue=ex.graph.nodes.find(n=>n.type==="queue");
@@ -220,6 +220,12 @@ async function checkCoverage(browser,out) {
     assert.equal(await http.locator("b").innerText(),"1");
     const scoped=queryInventory(apps.graph,{type:"route",appId:await filter.inputValue()});
     assert.equal(scoped.counts.route,1);
+    await page.locator(".request-preview .preview-node").first().getByText("GET /store/orders",{exact:true}).waitFor();
+    await page.locator(".request-preview .preview-node").first().click();
+    await page.locator(".steps button").first().waitFor({state:"attached"});
+    assert.equal(new URLSearchParams(new URL(page.url()).hash.slice(1)).get("route"),scoped.ids[0]);
+    await page.goBack();
+    await http.waitFor();
     await http.click();
     const list=page.locator(".lib-results");
     assert.equal(await list.locator("button").count(),1);

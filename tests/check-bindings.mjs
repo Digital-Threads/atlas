@@ -31,7 +31,7 @@ export async function checkBindings(browser,out) {
   await mergeRuntimeTrace(relay.dir,messages.outputPath);
   const broker=pathToFileURL(resolve(messages.outputPath,"viewer/index.html")).href;
   for (const width of [390,1280]) {
-    const page=await browser.newPage({offline:true,reducedMotion:"reduce",viewport:{width,height:width===390?844:800}});
+    const page=await browser.newPage({locale:"ru-RU",offline:true,reducedMotion:"reduce",viewport:{width,height:width===390?844:800}});
     const errors=[];
     page.on("pageerror",e=>errors.push(e.message));
     page.on("console",e=>{if(e.type()==="error") errors.push(e.text());});

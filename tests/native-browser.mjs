@@ -20,7 +20,7 @@ const log=arg<0?null:process.argv[arg+1];
 if(arg>=0)assert.ok(log,"Missing path to Orca debug file");
 const browser=await chromium.launch({headless:false,executablePath:process.env.ATLAS_CHROMIUM_PATH,
   args:["--force-renderer-accessibility","--window-size=1280,807","--window-position=0,0","--disable-background-networking"]});
-const page=await browser.newPage({viewport:null,offline:true,reducedMotion:"reduce"});
+const page=await browser.newPage({locale:"ru-RU",viewport:null,offline:true,reducedMotion:"reduce"});
 const errors=[];
 page.on("pageerror",e=>errors.push(e.message));
 page.on("request",r=>{if(!r.url().startsWith("file:"))errors.push("nonlocal request");});
@@ -82,7 +82,7 @@ async function checkSpeech(){
 }
 
 try{
-  await page.goto(pathToFileURL(resolve("public/demo/flow.html")).href);
+  await page.goto(pathToFileURL(resolve("public/demo/flow.html")).href+"#route=route:POST:/api/users&step=0");
   await page.locator(".steps").waitFor();
   await page.bringToFront();
   await wait(log?1000:250);
@@ -182,7 +182,7 @@ try{
   assert.ok(await focused(route));
   console.log("Forced colors, deep search, bookmark and history passed");
 
-  await page.goto(await example(branching,"flow.html"));
+  await page.goto((await example(branching,"flow.html"))+"#route=route:GET:/work/submit&step=0");
   await page.locator(".steps").waitFor();
   assert.deepEqual(await doubleZoom(),zoom);
   await key("ctrl+k");

@@ -1,3 +1,4 @@
+import { msg } from "./i18n";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Item } from "../src/core/impact";
 import { Icon } from "./icon";
@@ -78,25 +79,29 @@ export function SourcePreview({item,line,revision,file,code}:{
     if (element?.parentElement) element.parentElement.scrollTop = Math.max(0,element.offsetTop - 64);
   },[preview,line,open]);
   const changed = error instanceof DifferentSnapshot;
+  const lines=preview?.split("\n");
+  const offset=Number(line)-(item.line ?? 1);
+  const outside=line && lines && (!Number.isSafeInteger(offset) || offset<0 || offset>=lines.length);
   return <details className="lib-code" open={open} onToggle={e=>setOpen(e.currentTarget.open)}>
-    <summary ref={summary}><Icon name="call"/>Исходный код<Icon name="right"/></summary>
+    <summary ref={summary}><Icon name="call"/>{msg("Исходный код")}<Icon name="right"/></summary>
     {open && (error ? <div className="lib-code-state">
       <span role="alert"><Icon name="warn"/>{changed
-        ? "Код из другого снимка или проекта. Проверьте версию отчёта."
-        : "Не удалось открыть код. Проверьте, что все файлы отчёта на месте."}</span>
+        ? msg("Код из другого снимка или проекта. Проверьте версию отчёта.")
+        : msg("Не удалось открыть код. Проверьте, что все файлы отчёта на месте.")}</span>
       <Button variant="outline" onClick={()=>{
         summary.current?.focus({preventScroll:true});
         setError(undefined);
-      }}>Загрузить снова</Button>
-    </div> : typeof preview === "string" ?
-      <pre tabIndex={0}>{preview.split("\n").map((text,i) => {
+      }}>{msg("Загрузить снова")}</Button>
+    </div> : lines ? <>
+      {outside && <p role="status">{msg("Указанная строка не вошла во фрагмент. Показан доступный код метода.")}</p>}
+      <pre tabIndex={0}>{lines.map((text,i) => {
         const number = (item.line ?? 1) + i;
         const selected = Number(line) === number;
         return <span key={i} ref={selected ? current : null} className={selected ? "highlight" : ""}>
           <b>{number}</b><code>{text || " "}</code></span>;
-      })}</pre> : data ? <p>Фрагмента кода в снимке нет.</p> :
+      })}</pre></> : data ? <p>{msg("Фрагмента кода в снимке нет.")}</p> :
       <div className="lib-code-state" role="status">
-        <span><Icon name="clock"/>Загрузка кода{item.project && " · " + item.project}…</span>
+        <span><Icon name="clock"/>{msg("Загрузка кода")}{item.project && " · " + item.project}…</span>
         <i aria-hidden="true"/><i aria-hidden="true"/><i aria-hidden="true"/>
       </div>)}
   </details>;

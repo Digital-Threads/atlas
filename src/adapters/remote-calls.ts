@@ -1,23 +1,45 @@
-import { Node, SyntaxKind, VariableDeclarationKind, type CallExpression, type MethodDeclaration, type SourceFile, type ClassDeclaration } from "ts-morph";
+import { resolve } from "node:path";
+import { ts, Node, SyntaxKind, VariableDeclarationKind, type CallExpression, type MethodDeclaration, type SourceFile, type ClassDeclaration } from "ts-morph";
 
+import type { GrpcConstant } from "../core/types.js";
 import { strings } from "./nest-operations.js";
 
-type Binding = { client: string; service: string; unknownService?: boolean };
+type Binding = { client: string; service: string; unknownService?: boolean; declaration?: GrpcConstant };
+export type ServiceNames = Map<string,GrpcConstant[]>;
+
+export function grpcService(node:Node|undefined, files:Files, names:ServiceNames) {
+  if (!node) return;
+  if (names.size && Node.isIdentifier(node)) {
+    const declarations=node.getSymbol()?.getDeclarations();
+    const item=declarations?.length===1 && declarations[0];
+    if (item && Node.isImportSpecifier(item) && !item.isTypeOnly() && !item.getImportDeclaration().isTypeOnly()) {
+      // Resolve the actual named import with the project's paths. Do not add
+      // ignored sources to the Project or feed their contents to other adapters.
+      const source=node.getSourceFile();
+      const resolved=ts.resolveModuleName(item.getImportDeclaration().getModuleSpecifierValue(),
+        source.getFilePath(),source.getProject().getCompilerOptions(),ts.sys).resolvedModule;
+      const declaration=resolved && names.get(resolve(resolved.resolvedFileName))?.find(c=>c.name===item.getName());
+      if (declaration) return {service:declaration.service,declaration};
+    }
+  }
+  const values=strings(node,files);
+  if (values.length===1) return {service:values[0]};
+}
 type Files = Map<SourceFile,string>;
 const fields = new WeakMap<ClassDeclaration, Map<string,Binding>>();
 
-function readService(call: CallExpression, tokens: Map<string,string>, files: Files): Binding | undefined {
+function readService(call: CallExpression, tokens: Map<string,string>, files: Files, names:ServiceNames): Binding | undefined {
   const property = call.getExpression().getText().match(/^this\.([\w$]+)\.getService$/);
   const [arg] = call.getArguments();
   if (!property || !arg) return;
   const client = tokens.get(property[1]) ?? property[1];
-  const values = strings(arg, files);
-  if (values.length === 1) return { client, service: values[0] };
+  const resolved=grpcService(arg,files,names);
+  if (resolved) return {client,...resolved};
   return { client, service: Node.isIdentifier(arg) ? arg.getText() : "?", unknownService: true };
 }
 
 // Keep the entire class in view. A later reassignment invalidates a unique receiver.
-function fieldServices(owner: ClassDeclaration, tokens: Map<string,string>, files: Files) {
+function fieldServices(owner: ClassDeclaration, tokens: Map<string,string>, files: Files, names:ServiceNames) {
   const known = fields.get(owner);
   if (known) return known;
   const result = new Map<string, Binding>();
@@ -25,7 +47,7 @@ function fieldServices(owner: ClassDeclaration, tokens: Map<string,string>, file
   if (!owner.getText().includes(".getService")) return result;
   const seen = new Set<string>();
   const assign = (name: string, node: Node) => {
-    const binding = Node.isCallExpression(node) && readService(node,tokens,files);
+    const binding = Node.isCallExpression(node) && readService(node,tokens,files,names);
     if (seen.has(name) || !binding) result.delete(name);
     else result.set(name,binding);
     seen.add(name);
@@ -43,10 +65,10 @@ function fieldServices(owner: ClassDeclaration, tokens: Map<string,string>, file
   return result;
 }
 
-export function grpcCalls(method: MethodDeclaration, tokens: Map<string, string>, files: Files) {
+export function grpcCalls(method: MethodDeclaration, tokens: Map<string, string>, files: Files, names:ServiceNames) {
   const result = new Map<CallExpression, Binding & { rpc: string }>();
   const owner = method.getFirstAncestorByKindOrThrow(SyntaxKind.ClassDeclaration);
-  const properties = fieldServices(owner,tokens,files);
+  const properties = fieldServices(owner,tokens,files,names);
   if (!properties.size && !method.getText().includes("getService")) return result;
   const bindings = new Map<Node, Binding>();
   for (const call of method.getDescendantsOfKind(SyntaxKind.CallExpression)) {
@@ -56,7 +78,7 @@ export function grpcCalls(method: MethodDeclaration, tokens: Map<string, string>
     const variable = call.getParent();
     if (expression.getName() === "getService" && Node.isVariableDeclaration(variable) &&
         variable.getVariableStatement()?.getDeclarationKind() === VariableDeclarationKind.Const) {
-      const service = readService(call,tokens,files);
+      const service = readService(call,tokens,files,names);
       if (service) bindings.set(variable, service);
       continue;
     }
@@ -67,23 +89,6 @@ export function grpcCalls(method: MethodDeclaration, tokens: Map<string, string>
     if (binding) result.set(call, { ...binding, rpc: expression.getName() });
   }
   return result;
-}
-
-export function httpDestination(call: CallExpression, expression: string) {
-  const [input, options] = call.getArguments();
-  if (!input || !Node.isStringLiteral(input)) return;
-  let url: URL;
-  try { url = new URL(input.getLiteralText()); } catch { return; }
-  if (!["http:", "https:"].includes(url.protocol)) return;
-  let verb = expression.match(/\.(get|post|put|patch|delete|head|options)$/i)?.[1]?.toUpperCase();
-  if (expression === "fetch") {
-    if (options && (!Node.isObjectLiteralExpression(options) || options.getProperties().some(Node.isSpreadAssignment))) return;
-    const prop = options?.getProperty("method");
-    const initializer = prop && Node.isPropertyAssignment(prop) && prop.getInitializer();
-    if (prop && (!initializer || !Node.isStringLiteral(initializer))) return;
-    verb = initializer && Node.isStringLiteral(initializer) ? initializer.getLiteralText().toUpperCase() : "GET";
-  }
-  return verb ? { client: url.host, verb, path: url.pathname, protocol: "http" } : undefined;
 }
 
 export type ResponseRead = { field:string; line:number };

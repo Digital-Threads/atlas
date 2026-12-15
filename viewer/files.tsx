@@ -1,3 +1,4 @@
+import { msg } from "./i18n";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { CatalogIndex, Item } from "../src/core/impact";
 import { fileContext, folderContents, parentFolder } from "../src/core/file-context";
@@ -48,33 +49,32 @@ export function Files(props:Props) {
   return <div className={"data-area files"+(page.pick?" has-pick":"")}>
     <div className="data-side">
       <div className="data-filters">
-        <div className="files-head"><h2>Файлы</h2><Button variant="link" onClick={()=>move({tab:"code",project:page.project})}>
-          <Icon name="list"/>Каталог</Button></div>
-        {projects.some(n=>n.project) && <Select label="Проект файлов" value={page.project ?? ""}
+        <div className="files-head"><h2>{msg("Файлы")}</h2><Button variant="link" onClick={()=>move({tab:"code",project:page.project})}>
+          <Icon name="list"/>{msg("Каталог")}</Button></div>
+        {projects.some(n=>n.project) && <Select label={msg("Проект файлов")} value={page.project ?? ""}
           onChange={e=>move({tab:"code",mode:"files",project:e.target.value})}>
-          <option value="">Все проекты</option>{projects.map(n=><option key={n.id} value={n.project}>{n.project}</option>)}
+          <option value="">{msg("Все проекты")}</option>{projects.map(n=><option key={n.id} value={n.project}>{n.project}</option>)}
         </Select>}
-        <label><Icon name="search"/><input type="search" aria-label="Поиск файлов" value={page.match ?? ""} placeholder="Имя или путь файла…"
+        <label><Icon name="search"/><input type="search" aria-label={msg("Поиск файлов")} value={page.match ?? ""} placeholder={msg("Имя или путь файла…")}
           onChange={e=>{setLimit(50);move({...page,match:e.target.value,pick:undefined,section:undefined},true);}}
           onKeyDown={e=>{if(e.key==="Enter" && items[0]) open(items[0]);}}/></label>
         {root && !needle && <Button className="data-root" disabled={!parent && !root.project} onClick={()=>
           parent ? open(parent) : move({tab:"code",mode:"files"})}>
           <Icon name={parent || root.project?"left":"folder"}/>{root.type==="project"?name(root):root.label}</Button>}
       </div>
-      <div className="data-counter" role="status"><span>{needle?"Найдено файлов":root?"Содержимое папки":"Проекты"}</span><strong>{items.length}</strong></div>
+      <div className="data-counter" role="status"><span>{needle?msg("Найдено файлов"):root?msg("Содержимое папки"):msg("Проекты")}</span><strong>{items.length}</strong></div>
       <div className="data-list" key={JSON.stringify([root?.id,needle])} ref={list}>
-        {!items.length && <div className="files-blank">Папки и файлы не найдены.
-          <Button variant="link" onClick={()=>move({tab:"code",mode:"files"})}>К началу</Button></div>}
+        {!items.length && <div className="files-blank">{msg("Папки и файлы не найдены.")}<Button variant="link" onClick={()=>move({tab:"code",mode:"files"})}>{msg("К началу")}</Button></div>}
         {items.slice(0,count).map(item=><Button key={item.id} data-id={item.id} aria-current={item===selected} onClick={()=>open(item)}>
           <Icon name={item.type==="file"?"file":"folder"}/><span>{name(item)}{needle && <small>{item.file}</small>}</span><Icon name="right"/>
         </Button>)}
-        {items.length>count && <Button variant="link" onClick={()=>setLimit(count+50)}>Показать ещё</Button>}
+        {items.length>count && <Button variant="link" onClick={()=>setLimit(count+50)}>{msg("Показать ещё")}</Button>}
       </div>
     </div>
     <div className="data-detail" key={selected?.id} ref={panel} tabIndex={-1}>
-      <Button variant="link" className="data-back" onClick={back}><Icon name="left"/>К списку</Button>
+      <Button variant="link" className="data-back" onClick={back}><Icon name="left"/>{msg("К списку")}</Button>
       {selected ? <FileDetails {...props} file={selected}/> : <div className="files-blank">
-        <Icon name="folder" size={32}/>{page.pick?"Файл недоступен в этой области.":"Выберите файл, чтобы увидеть объявления, вызовы и точки входа."}</div>}
+        <Icon name="folder" size={32}/>{page.pick?msg("Файл недоступен в этой области."):msg("Выберите файл, чтобы увидеть объявления, вызовы и точки входа.")}</div>}
     </div>
   </div>;
 }
@@ -82,10 +82,10 @@ export function Files(props:Props) {
 function FileDetails({catalog,page,move,visit,file}:Props & {file:Item}) {
   const context=useMemo(()=>fileContext(catalog,file),[catalog,file]);
   const sections=[
-    ["declarations","Объявления",context.declarations.length+context.methods.length],
-    ["calls","Вызовы",context.callers.length],
-    ["processes","Входы",context.processes.length],
-    ["imports","Импорты",context.imports.length+context.importers.length],
+    ["declarations",msg("Объявления"),context.declarations.length+context.methods.length],
+    ["calls",msg("Вызовы"),context.callers.length],
+    ["processes",msg("Входы"),context.processes.length],
+    ["imports",msg("Импорты"),context.imports.length+context.importers.length],
   ] as const;
   const selected=sections.find(([key])=>key===page.section)?.[0] ?? "declarations";
   const [limit,setLimit]=useState(30);
@@ -96,41 +96,41 @@ function FileDetails({catalog,page,move,visit,file}:Props & {file:Item}) {
       <Icon name={item.type==="method"?"call":"file"}/>
       <span>{item.label}<small>{[kinds[item.type] ?? item.type,item.project,item.line && "L"+item.line].filter(Boolean).join(" · ")}</small></span>
       <Icon name="right"/></Button>)}
-    {nodes.length>limit && <Button variant="link" onClick={()=>setLimit(limit+30)}>Показать ещё</Button>}
+    {nodes.length>limit && <Button variant="link" onClick={()=>setLimit(limit+30)}>{msg("Показать ещё")}</Button>}
   </> : null;
   return <>
     <div className="files-head"><div><h2>{name(file)}</h2><small>{file.file}</small></div>
-      <Button variant="outline" onClick={()=>move({tab:"all",id:file.id,impact:"1"})}><Icon name="path"/>Что затронет</Button>
+      <Button variant="outline" onClick={()=>move({tab:"all",id:file.id,impact:"1"})}><Icon name="path"/>{msg("Что затронет")}</Button>
     </div>
     <div className="files-tabs">{sections.map(([id,label,count])=><Button key={id} aria-pressed={selected===id}
       onClick={()=>{setLimit(30);move({...page,pick:file.id,section:id});}}>{label}<b>{count}</b></Button>)}</div>
     <section className="file-info">
       {selected==="declarations" && <>
-        {group("Объявлено в файле",context.declarations)}{group("Методы",context.methods)}
-        {!context.declarations.length && <p>Объявлений в снимке нет. Проверьте импорты или откройте карточку файла.</p>}
+        {group(msg("Объявлено в файле"),context.declarations)}{group(msg("Методы"),context.methods)}
+        {!context.declarations.length && <p>{msg("Объявлений в снимке нет. Проверьте импорты или откройте карточку файла.")}</p>}
       </>}
       {selected==="calls" && <>
-        <p>Прямые вызовы по коду. Импорт сам по себе вызов не подтверждает.</p>
+        <p>{msg("Прямые вызовы по коду. Импорт сам по себе вызов не подтверждает.")}</p>
         {context.callers.slice(0,limit).map(({caller,target,lines},i)=><Button className="lib-row" key={i}
           onClick={()=>visit(caller,lines[0] ?? caller.line)}><Icon name="call"/><span>{caller.label} → {target.label}
             <small>{[caller.file,...lines.map(n=>"L"+n)].join(" · ")}</small></span><Icon name="right"/></Button>)}
-        {context.callers.length>limit && <Button variant="link" onClick={()=>setLimit(limit+30)}>Ещё вызовы</Button>}
-        {!context.callers.length && <small>Вызовов не найдено.</small>}
+        {context.callers.length>limit && <Button variant="link" onClick={()=>setLimit(limit+30)}>{msg("Ещё вызовы")}</Button>}
+        {!context.callers.length && <small>{msg("Вызовов не найдено.")}</small>}
       </>}
       {selected==="processes" && <>
-        <p>Точки входа, от которых можно дойти до объявлений файла по статическим связям.</p>
-        {group("Связанные процессы",context.processes)}
-        {!context.processes.length && <small>Точек входа в пределах обхода не найдено.</small>}
-        {!!context.warnings.length && <small>Результат ограничен. Подробности в разделе «Что затронет».</small>}
+        <p>{msg("Точки входа, от которых можно дойти до объявлений файла по статическим связям.")}</p>
+        {group(msg("Связанные процессы"),context.processes)}
+        {!context.processes.length && <small>{msg("Точек входа в пределах обхода не найдено.")}</small>}
+        {!!context.warnings.length && <small>{msg("Результат ограничен. Подробности в разделе «Что затронет».")}</small>}
       </>}
       {selected==="imports" && <>
-        {group("Кто импортирует файл",context.importers)}{group("Что импортирует файл",context.imports)}
-        {!context.importers.length && !context.imports.length && <p>Импорты в снимке не найдены.</p>}
+        {group(msg("Кто импортирует файл"),context.importers)}{group(msg("Что импортирует файл"),context.imports)}
+        {!context.importers.length && !context.imports.length && <p>{msg("Импорты в снимке не найдены.")}</p>}
       </>}
     </section>
     <div className="files-actions">
-      <Button variant="link" onClick={()=>visit(file)}><Icon name="file"/>Карточка файла</Button>
-      <Button variant="link" onClick={()=>move({tab:"map",root:file.id})}><Icon name="map"/>На карте</Button>
+      <Button variant="link" onClick={()=>visit(file)}><Icon name="file"/>{msg("Карточка файла")}</Button>
+      <Button variant="link" onClick={()=>move({tab:"map",root:file.id})}><Icon name="map"/>{msg("На карте")}</Button>
     </div>
   </>;
 }

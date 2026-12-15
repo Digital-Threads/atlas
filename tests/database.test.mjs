@@ -77,3 +77,24 @@ class UsersService {
   assert.deepEqual(access.find(a=>a.type==="reads").lines,[6]);
   assert.ok(access.every(a=>a.inferred));
 });
+
+test("ERD counts a physical field once and keeps the SQL and model declarations",()=>{
+  const table=id=>({id,label:id,type:"table"});
+  const column=(id,name,file,type,property=name)=>({id,label:id,type:"column",file,storage:{name,type,property}});
+  const nodes=[table("a"),table("b"),column("mapped","owner_id","model.ts","DataType.UUID","ownerId"),
+    column("sql","owner_id","schema.sql","uuid"),column("other","owner_id","b.sql","uuid"),
+    column("case","OWNER_ID","schema.sql","text")];
+  const edges=["mapped","sql","mapped","case","other"].map((to,i)=>({
+    id:String(i),type:"has_column",to,from:to==="other"?"b":"a",
+  }));
+  for(const order of [edges,edges.slice().reverse()]){
+    const entries=indexDatabase(indexCatalog({nodes,edges:order,revision:"demo"}));
+    const {columns}=entries.get("a");
+    assert.equal(columns.length,2);
+    const field=columns.find(c=>c.name==="owner_id");
+    assert.equal(field.property,"ownerId");
+    assert.equal(field.type,"uuid");
+    assert.deepEqual(field.definitions.map(item=>item.id).sort(),["mapped","sql"]);
+    assert.equal(entries.get("b").columns.length,1);
+  }
+});

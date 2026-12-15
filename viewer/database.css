@@ -87,3 +87,33 @@
 @media(min-width:960px) and (max-width:980px) {
   .db-graph {min-height:310px}
 }
+
+.db-definitions {margin:0 6px 6px 12px; color:var(--accent-text); font-size:13px}
+.db-definitions summary {cursor:pointer; line-height:32px}
+.db-definitions .btn {width:100%; justify-content:start; min-height:44px; overflow-wrap:anywhere}
+.db-definitions small {white-space:normal; text-align:left; color:var(--body)}
+@media(max-width:760px),(any-pointer:coarse) {
+  .db-definitions summary {line-height:44px}
+}
+
+.db-hint {margin:4px 0 12px;line-height:1.45;color:var(--body);font-size:13px}
+.db-lookup>span {white-space:nowrap}
+@media(max-width:510px){
+ .db-toolbar .db-lookup {flex-basis:100%}
+ .db-toolbar {row-gap:5px}
+}
+
+.db-panel .db-show-access {width:100%;margin-bottom:12px;white-space:normal}
+.table-requests>small,.access-results small {display:block;color:var(--muted);font-size:12px;font-weight:400;line-height:1.45}
+.table-requests .search-box {margin:8px 0;width:100%;min-width:0}
+.table-requests .search-box input {min-width:0}
+.access-results {border:1px solid var(--line);border-radius:var(--panel-radius);overflow:hidden}
+.access-results .btn {padding:10px 12px;width:100%;text-align:left;justify-content:space-between;white-space:normal;line-height:1.4}
+.access-results>div+div {border-top:1px solid var(--line)}
+.access-results .btn-link {justify-content:flex-start;font-size:13px;padding:4px 12px}
+.access-results .btn span {min-width:0;overflow-wrap:anywhere}
+.access-results .btn b {font-size:14px;font-weight:600;color:var(--accent-text)}
+.access-results .btn svg {flex:none;color:var(--muted)}
+.access-results .btn:focus-visible {outline-offset:-3px}
+.branch-access {border-block:1px solid var(--line);margin-block:12px}
+.branch-access summary {cursor:pointer;color:var(--accent-text);font-weight:600;font-size:13px;line-height:1.45;padding:12px 0}

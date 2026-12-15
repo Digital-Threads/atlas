@@ -60,6 +60,11 @@ test("preserves repeated sites, limits recursion and isolates callbacks and fail
   assert.deepEqual(get("/retry").steps.slice(2).map(s => s.label), ["WorkerService.run"]);
   assert.deepEqual(get("/queue").warnings, ["separate_branch"]);
   assert.equal(get("/queue").steps.length, 2);
+  const branch=(path,via)=>requestFlow(index,"route:GET:/jobs"+path,80,undefined,via);
+  assert.deepEqual(branch("/queue",[0]).steps.slice(2).map(s=>[s.branch,s.label]),[["callback","WorkerService.run"]]);
+  assert.deepEqual(branch("/retry",[1]).steps.slice(2).map(s=>[s.branch,s.label]),[["catch","WorkerService.log"]]);
+  assert.equal(branch("/retry",[0]).status,"not_found");
+  assert.equal(branch("/retry",[2]).status,"not_found");
   assert.equal(get("/unknown").status, "partial");
   assert.deepEqual(get("/parallel").steps.slice(2).map(s => s.order), ["parallel", "parallel"]);
   assert.deepEqual(get("/cycle").warnings, ["cycle"]);

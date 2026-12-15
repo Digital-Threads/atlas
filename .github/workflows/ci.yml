@@ -70,6 +70,7 @@ jobs:
           set -o pipefail
           node tests/browser.mjs 2>&1 | tee outputs/browser/flow.log
           node tests/catalog-browser.mjs 2>&1 | tee outputs/browser/catalog.log
+          node tests/workspace-journey.mjs 2>&1 | tee outputs/browser/workspace-journey.log
           node tests/keyboard-browser.mjs 2>&1 | tee outputs/browser/keyboard.log
           node tests/touch-browser.mjs 2>&1 | tee outputs/browser/touch.log
           xvfb-run -a -s "-screen 0 1400x1000x24 -nolisten tcp" dbus-run-session -- node tests/native-browser.mjs 2>&1 | tee outputs/browser/zoom.log

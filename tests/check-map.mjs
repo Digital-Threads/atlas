@@ -11,7 +11,7 @@ export async function checkMap(browser,out,system,single) {
   try {
     for (const width of [1280,390,360,768,1024]) {
       const http=width===1024;
-      const page=await browser.newPage({viewport:{width,height:width>760?720:844},offline:!http,reducedMotion:"reduce"});
+      const page=await browser.newPage({locale:"ru-RU",viewport:{width,height:width>760?720:844},offline:!http,reducedMotion:"reduce"});
       page.setDefaultTimeout(4500);
       const errors=[];
       page.on("request",r=>{if (!r.url().startsWith("file:")&&!r.url().startsWith(base)) errors.push(r.url());});
@@ -92,6 +92,10 @@ export async function checkMap(browser,out,system,single) {
         await page.getByText(/Группа audit/).waitFor();
         await screenshot("expanded");
         await button("Свернуть · 3").click();
+        await button("Уменьшить карту").click();
+        await button("Вернуть центр").filter({hasText:"80%"}).waitFor();
+        await button("Вернуть центр").click();
+        await button("Вернуть центр").filter({hasText:"100%"}).waitFor();
         await button("Увеличить карту").click();
         await button("Вернуть центр").filter({hasText:"120%"}).waitFor();
         await button("Найти выбранный объект").click();

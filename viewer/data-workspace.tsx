@@ -1,7 +1,9 @@
+import { msg, locale } from "./i18n";
+import type { RequestIndex } from "../src/core/request-flow";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { historyTable, removed, type MigrationOperation } from "../src/core/data-history";
 import type { CatalogIndex, Item } from "../src/core/impact";
-import type { Page } from "./catalog";
+import type { Choose, Page } from "./catalog";
 import { Database } from "./database";
 import { Icon } from "./icon";
 import { Button, IconButton, Segments, Select } from "./ui";
@@ -9,22 +11,23 @@ import { ClickHouse } from "./clickhouse";
 import "./data-workspace.css";
 
 export type DataProps = {
+  index: RequestIndex; choose: Choose;
   catalog: CatalogIndex; page: Page; move: (p: Page, replace?: boolean) => void;
   visit: (item: Item, line?: number) => void;
 };
-const sections = [["schema","Схема БД","read"],["migrations","Миграции","history"],["clickhouse","ClickHouse","bars"]] as const;
-const byName = new Intl.Collator("ru",{ numeric:true });
-const rollback = { detected:"Откат описан", missing:"Откат не найден", empty:"Откат пуст", unknown:"Откат неясен" };
-const actions = { create:"Создание", alter:"Изменение", drop:"Удаление", truncate:"Очистка", insert:"Вставка", update:"Обновление", delete:"Удаление строк", unknown:"Команда не распознана" };
-const kinds = { table:"Таблица", column:"Поле", index:"Индекс", constraint:"Ограничение", view:"Представление",
-  materialized_view:"Материализованное представление", schema:"Схема", database:"База данных" };
+const sections = [["schema",msg("Схема БД"),"read"],["migrations",msg("Миграции"),"history"],["clickhouse","ClickHouse","bars"]] as const;
+const byName = new Intl.Collator(locale,{ numeric:true });
+const rollback = { detected:msg("Откат описан"), missing:msg("Откат не найден"), empty:msg("Откат пуст"), unknown:msg("Откат неясен") };
+const actions = { create:msg("Создание"), alter:msg("Изменение"), drop:msg("Удаление"), truncate:msg("Очистка"), insert:msg("Вставка"), update:msg("Обновление"), delete:msg("Удаление строк"), unknown:msg("Команда не распознана") };
+const kinds = { table:msg("Таблица"), column:msg("Поле"), index:msg("Индекс"), constraint:msg("Ограничение"), view:msg("Представление"),
+  materialized_view:msg("Материализованное представление"), schema:msg("Схема"), database:msg("База данных") };
 
 export function DataWorkspace(props: DataProps) {
   const { page, move } = props;
   const mode = page.mode ?? "schema";
   return <>
     <div className="data-nav">
-      <Segments label="Данные">{sections.map(([id,label,icon])=>
+      <Segments label={msg("Данные")}>{sections.map(([id,label,icon])=>
         <Button key={id} aria-pressed={mode===id} onClick={()=>mode!==id && move({tab:"data",mode:id,project:page.project})}>
           <Icon name={icon}/>{label}
         </Button>)}</Segments>
@@ -40,10 +43,10 @@ function matches(op: MigrationOperation, filter?: string) {
 }
 const forward = (item: Item) => item.migration!.operations.filter(o=>o.phase==="up");
 function summary(item: Item) {
-  if (!item.migration) return item.type==="table" ? item.clickhouse?.engine ?? "Таблица" : "Материализованное представление";
+  if (!item.migration) return item.type==="table" ? item.clickhouse?.engine ?? msg("Таблица") : msg("Материализованное представление");
   const ops = forward(item);
-  return <>Операций {ops.length} · {rollback[item.migration.rollback]}
-    {ops.some(removed) && <span className="data-alert"><Icon name="warn" size={14}/>Удаление</span>}</>;
+  return <>{msg("Операций")+" "}{ops.length} · {rollback[item.migration.rollback]}
+    {ops.some(removed) && <span className="data-alert"><Icon name="warn" size={14}/>{msg("Удаление")}</span>}</>;
 }
 
 function Explorer(props: DataProps) {
@@ -93,38 +96,38 @@ function Explorer(props: DataProps) {
       previous.current=undefined;
     }
   },[page.pick]);
-  const title = history ? "Миграции" : "ClickHouse";
+  const title = history ? msg("Миграции") : "ClickHouse";
   return <div className={"data-area"+(page.pick?" has-pick":"")}>
     <div className="data-side" ref={sidebar}>
       <div className="data-filters">
-        <label><Icon name="search"/><input type="search" aria-label={"Поиск · "+title}
-          placeholder={history?"Файл, таблица, поле…":"Объект, источник, движок…"}
+        <label><Icon name="search"/><input type="search" aria-label={(msg("Поиск ·")+" ")+title}
+          placeholder={history?msg("Файл, таблица, поле…"):msg("Объект, источник, движок…")}
           value={page.match ?? ""} onChange={e=>filter({match:e.target.value},true)}
           onKeyDown={e=>{ if(e.key==="Enter" && rows[0]) move({...page,pick:rows[0].item.id}); }}/></label>
-        {(projects.length>0 || page.project) && <Select label="Проект данных" value={page.project ?? ""}
+        {(projects.length>0 || page.project) && <Select label={msg("Проект данных")} value={page.project ?? ""}
           onChange={e=>filter({project:e.target.value,root:undefined})}>
-          <option value="">Все проекты</option>
+          <option value="">{msg("Все проекты")}</option>
           {projects.map(id=><option key={id} value={id}>{id}</option>)}
         </Select>}
-        {page.root && <Button className="data-root" aria-label="Снять фильтр таблицы" onClick={()=>filter({root:undefined})}>
-          <Icon name="read"/>{catalog.nodes.get(page.root)?.label ?? "Неизвестная таблица"}<Icon name="close"/></Button>}
-        <Select label={history?"Отбор миграций":"Вид объекта"} value={page.status ?? ""} onChange={e=>filter({status:e.target.value})}>
+        {page.root && <Button className="data-root" aria-label={msg("Снять фильтр таблицы")} onClick={()=>filter({root:undefined})}>
+          <Icon name="read"/>{catalog.nodes.get(page.root)?.label ?? msg("Неизвестная таблица")}<Icon name="close"/></Button>}
+        <Select label={history?msg("Отбор миграций"):msg("Вид объекта")} value={page.status ?? ""} onChange={e=>filter({status:e.target.value})}>
           {history ? <>
-            <option value="">Все миграции</option>
-            <optgroup label="При применении">
-              <option value="removed">С удалением</option><option value="create">Создание</option>
-              <option value="alter">Изменение</option><option value="index">Индексы</option>
-              <option value="unknown">Не распознано</option>
+            <option value="">{msg("Все миграции")}</option>
+            <optgroup label={msg("При применении")}>
+              <option value="removed">{msg("С удалением")}</option><option value="create">{msg("Создание")}</option>
+              <option value="alter">{msg("Изменение")}</option><option value="index">{msg("Индексы")}</option>
+              <option value="unknown">{msg("Не распознано")}</option>
             </optgroup>
-            <option value="rollback">С описанным откатом</option>
-          </> : <><option value="">Все объекты</option><option value="table">Таблицы</option>
-            <option value="materialized_view">Материализованные представления</option></>}
+            <option value="rollback">{msg("С описанным откатом")}</option>
+          </> : <><option value="">{msg("Все объекты")}</option><option value="table">{msg("Таблицы")}</option>
+            <option value="materialized_view">{msg("Материализованные представления")}</option></>}
         </Select>
-        {history && <IconButton variant="outline" label="Изменить порядок файлов" name="sort" aria-pressed={page.direction==="desc"}
+        {history && <IconButton variant="outline" label={msg("Изменить порядок файлов")} name="sort" aria-pressed={page.direction==="desc"}
           onClick={()=>filter({direction:page.direction==="desc" ? undefined : "desc"})}/>}
       </div>
       <div className="data-counter" role="status">
-        <span>{history ? "По пути файла "+(page.direction==="desc"?"↓":"↑") : "По названию"}</span><strong>{rows.length} из {list.length}</strong>
+        <span>{history ? (msg("По пути файла")+" ")+(page.direction==="desc"?"↓":"↑") : msg("По названию")}</span><strong>{rows.length}{" "+msg("из")+" "}{list.length}</strong>
       </div>
       <div className="data-list" key={[page.match,page.status,page.direction,page.project,page.root].join("|")}>
         {rows.slice(0,count).map(({item})=>
@@ -132,20 +135,20 @@ function Explorer(props: DataProps) {
             <Icon name={history?"file":item.type==="table"?"read":"handler"}/>
             <span><strong>{item.label}</strong>{item.project && <small>{item.project}</small>}<small>{summary(item)}</small></span><Icon name="right"/>
           </Button>)}
-        {rows.length>count && <Button variant="link" onClick={()=>setLimit(count+40)}>Показать ещё</Button>}
-        {!rows.length && <div className="lib-empty">{list.length ? <>Ничего не найдено.<Button variant="link" onClick={reset}>Сбросить фильтры</Button></>
-          : history ? "В снимке нет миграций." : "В снимке нет объектов ClickHouse."}</div>}
+        {rows.length>count && <Button variant="link" onClick={()=>setLimit(count+40)}>{msg("Показать ещё")}</Button>}
+        {!rows.length && <div className="lib-empty">{list.length ? <>{msg("Ничего не найдено.")}<Button variant="link" onClick={reset}>{msg("Сбросить фильтры")}</Button></>
+          : history ? msg("В снимке нет миграций.") : msg("В снимке нет объектов ClickHouse.")}</div>}
       </div>
     </div>
     <div className="data-detail" key={selected?.id} ref={detail} tabIndex={-1}>
-      <Button className="data-back" variant="link" onClick={()=>move({...page,pick:undefined,section:undefined})}><Icon name="left"/>К списку</Button>
+      <Button className="data-back" variant="link" onClick={()=>move({...page,pick:undefined,section:undefined})}><Icon name="left"/>{msg("К списку")}</Button>
       {selected ? <>
         <div className="data-title"><div>{selected.project && <small>{selected.project}</small>}<h2>{selected.label}</h2>
-          <small><Icon name="file" size={15}/>{selected.file ?? "Файл неизвестен"}{selected.line ? " · L"+selected.line : ""}</small></div>
-          <Button variant="outline" title="В каталоге" aria-label="В каталоге" onClick={()=>props.visit(selected)}><Icon name="list"/><span>В каталоге</span></Button>
+          <small><Icon name="file" size={15}/>{selected.file ?? msg("Файл неизвестен")}{selected.line ? " · L"+selected.line : ""}</small></div>
+          <Button variant="outline" title={msg("В каталоге")} aria-label={msg("В каталоге")} onClick={()=>props.visit(selected)}><Icon name="list"/><span>{msg("В каталоге")}</span></Button>
         </div>
         {history ? <Migration {...props} item={selected}/> : <ClickHouse {...props} item={selected} objects={list.map(r=>r.item)}/>}
-      </> : page.pick ? <div className="lib-empty">Объект недоступен в этом списке.<Button variant="link" onClick={reset}>Открыть все</Button></div>
+      </> : page.pick ? <div className="lib-empty">{msg("Объект недоступен в этом списке.")}<Button variant="link" onClick={reset}>{msg("Открыть все")}</Button></div>
         : <div className="data-blank"><Icon name={history?"history":"bars"} size={32}/>{title}</div>}
     </div>
   </div>;
@@ -159,31 +162,31 @@ function Migration({ catalog, page, move, item }: DataProps & { item: Item }) {
   const warnings = ops.filter(removed).length;
   return <>
     <div className="data-phases">
-      <Segments label="Направление миграции">
-        <Button aria-pressed={phase==="up"} onClick={()=>move({...page,pick:item.id,section:"up"})}>Применение · {up.length}</Button>
-        <Button aria-pressed={phase==="down"} onClick={()=>move({...page,pick:item.id,section:"down"})}>Откат · {down.length}</Button>
+      <Segments label={msg("Направление миграции")}>
+        <Button aria-pressed={phase==="up"} onClick={()=>move({...page,pick:item.id,section:"up"})}>{msg("Применение ·")+" "}{up.length}</Button>
+        <Button aria-pressed={phase==="down"} onClick={()=>move({...page,pick:item.id,section:"down"})}>{msg("Откат ·")+" "}{down.length}</Button>
       </Segments>
       <span className={"lib-type "+(facts.rollback==="detected"?"":"low")}>{rollback[facts.rollback]}</span>
     </div>
-    {warnings>0 && <div className="data-warning"><Icon name="warn"/>Операций с удалением данных или структур · {warnings}</div>}
-    {!ops.length && <p className="data-note">{phase==="up" ? "Операции применения не найдены." :
-      facts.rollback==="empty" ? "Раздел отката пуст." : facts.rollback==="missing" ? "В этом файле не найден раздел отката." : "Не удалось определить команды отката."}</p>}
+    {warnings>0 && <div className="data-warning"><Icon name="warn"/>{msg("Операций с удалением данных или структур ·")+" "}{warnings}</div>}
+    {!ops.length && <p className="data-note">{phase==="up" ? msg("Операции применения не найдены.") :
+      facts.rollback==="empty" ? msg("Раздел отката пуст.") : facts.rollback==="missing" ? msg("В этом файле не найден раздел отката.") : msg("Не удалось определить команды отката.")}</p>}
     <ol className="data-steps" key={phase}>
       {ops.map((op,i)=>{
         const table = op.table && historyTable(catalog,item,op.table);
         return <li key={i} className={removed(op)?"is-removal":""}>
           <span className="data-number">{i+1}</span>
           <div className="data-op">
-            <div><span className="data-action">{op.change==="add" ? "Добавление" : op.change==="rename" ? "Переименование" : actions[op.action]}</span>{op.kind && " · "+kinds[op.kind]}<small>L{op.line}</small></div>
-            {op.kind && <strong>{op.name ?? (op.kind==="table" ? op.table : undefined) ?? "Имя неизвестно"}</strong>}
+            <div><span className="data-action">{op.change==="add" ? msg("Добавление") : op.change==="rename" ? msg("Переименование") : actions[op.action]}</span>{op.kind && " · "+kinds[op.kind]}<small>L{op.line}</small></div>
+            {op.kind && <strong>{op.name ?? (op.kind==="table" ? op.table : undefined) ?? msg("Имя неизвестно")}</strong>}
             {op.columns?.length ? <small>{op.columns.join(", ")}</small> : null}
             {op.table && (table ? <Button variant="link" onClick={()=>move({tab:"data",root:table.id,project:item.project})}>
-              <Icon name="read"/>{op.kind==="table" ? "На схеме" : op.table}<Icon name="right" size={14}/></Button>
-              : <small>{op.kind!=="table" && op.table+" · "}Таблица не найдена на схеме</small>)}
+              <Icon name="read"/>{op.kind==="table" ? msg("На схеме") : op.table}<Icon name="right" size={14}/></Button>
+              : <small>{op.kind!=="table" && op.table+" · "}{msg("Таблица не найдена на схеме")}</small>)}
           </div>
         </li>;
       })}
     </ol>
-    <p className="data-note">Порядок взят из файла. Выполнение команд и возможность восстановить данные не проверялись.</p>
+    <p className="data-note">{msg("Порядок взят из файла. Выполнение команд и возможность восстановить данные не проверялись.")}</p>
   </>;
 }

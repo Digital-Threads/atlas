@@ -133,9 +133,9 @@ try {
       }
       assert.equal(await page.locator(".local a").getAttribute("href"),"http://localhost:4317/flow.html");
       await page.goto(local.url+"/flow.html");
-      await page.locator(".steps").waitFor();
-      await page.keyboard.press("Control+k");
-      await page.getByRole("searchbox").fill("POST /api/users");
+      await page.locator(".dashboard").waitFor();
+      await page.getByRole("button",{name:"Route search"}).click();
+      await page.getByRole("searchbox",{name:"Find route"}).fill("POST /api/users");
       await page.keyboard.press("Enter");
       await page.locator(".steps button").nth(step.step).click();
       await page.locator(line).waitFor();
@@ -144,7 +144,7 @@ try {
       assert.equal(await page.locator(line).textContent(),step.code.split("\n")[step.line-step.first]);
       assert.deepEqual(errors,[]);
       if (width===390 || width===1280) {
-        const offline=await browser.newPage({offline:true,viewport:{width,height}});
+        const offline=await browser.newPage({locale:"ru-RU",offline:true,viewport:{width,height}});
         try {
           offline.on("request",r=>{if(!r.url().startsWith("file:"))errors.push(r.url());});
           await offline.goto(pathToFileURL(resolve("outputs/offline/index.html")).href);

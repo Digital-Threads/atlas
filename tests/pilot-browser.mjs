@@ -22,7 +22,7 @@ try {
       routes: routes.length, ambiguous: routes.filter(f => f.status === "ambiguous").length, withEffect: candidates.length,
       indexMs: Math.round(built - start), allRoutesMs: Math.round(query - built) });
     assert.ok(candidates.length);
-    const page = await browser.newPage({ viewport: { width: 1280, height: 720 }, offline: true });
+    const page = await browser.newPage({locale:"ru-RU", viewport: { width: 1280, height: 720 }, offline: true });
     page.setDefaultTimeout(6000);
     let errors = 0;
     page.on("pageerror", () => errors++);
@@ -50,9 +50,9 @@ try {
       const position = flow.steps.findIndex(s => ["read", "write", "external"].includes(s.kind));
       const evidence = flow.steps[position].evidence[0];
       const stamp = performance.now();
-      await page.keyboard.press("Control+k");
+      await page.getByRole("button",{name:"Поиск маршрута",exact:true}).click();
       const route = index.routes[i];
-      await page.getByRole("searchbox").fill(route.label);
+      await page.getByRole("searchbox",{name:"Найти маршрут"}).fill(route.label);
       const matches = index.routes.filter(other => other.label === route.label);
       if (matches.length === 1) await page.keyboard.press("Enter");
       else {

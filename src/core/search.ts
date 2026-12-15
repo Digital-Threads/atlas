@@ -31,6 +31,7 @@ export function rankNodes<T>(nodes: Iterable<T>, value: string, fields: (node:T)
     const label = item.label.toLowerCase();
     const score = label === needle ? 100 :
       item.type === "route" && label.endsWith(" " + needle) ? 90 :
+      item.type === "module" && label === needle+"module" ? 85 :
       label.startsWith(needle) ? 80 : matches.includes("label") ? 70 : matches.includes("id") ? 60 : 20;
     hits.push({node, score, matches, exactId:item.id === value.trim()});
   }

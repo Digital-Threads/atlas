@@ -36,3 +36,20 @@ import {other} from "not-installed";
   assert.equal(index.routes.find(r => r.label === "GET /orders/items").contractSource.file, "src/contract.ts");
   assert.ok(index.routes.find(r => r.handlers[0].label.endsWith(".details")).addressUnknown);
 });
+
+test("auth routes expand imported string enum members while dynamic paths stay unknown", async () => {
+  const {graph}=await scanSource({
+    "src/providers.ts":'export enum Identity { EXAMPLE="example", UNKNOWN=readEnv() }',
+    "src/auth.controller.ts":`import {Controller,Get} from "@nestjs/common";
+      import {Identity as Provider} from "./providers";
+      @Controller(\`auth/\${Provider.EXAMPLE}\`)
+      class AuthController {
+        @Get() start() {}
+        @Get("callback") callback() {}
+        @Get(\`unknown/\${Provider.UNKNOWN}\`) unknown() {}
+        @Get(\`runtime/\${process.env.NAME}\`) dynamic() {}
+      }`,
+  });
+  assert.deepEqual(graph.nodes.filter(n=>n.type==="route").map(n=>n.label).sort(),["GET /auth/example","GET /auth/example/callback"]);
+  assert.equal(graph.nodes.filter(n=>n.type==="unresolved_operation").length,2);
+});

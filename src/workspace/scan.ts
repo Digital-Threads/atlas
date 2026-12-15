@@ -3,13 +3,14 @@ import { exclusions } from "../scanner/exclusions.js";
 import { createHash } from "node:crypto";
 import { ATLAS_VERSION } from "../version.js";
 import { readFile, stat, writeFile } from "node:fs/promises";
-import { dirname, relative, resolve } from "node:path";
+import { basename, dirname, relative, resolve } from "node:path";
 import { GraphBuilder } from "../core/graph.js";
-import type { ArchitectureRisk, ScanMetadata, ScanOptions, ScanResult, WorkspaceSnapshot } from "../core/types.js";
+import type { ArchitectureRisk, GrpcConstant, ScanMetadata, ScanOptions, ScanResult, WorkspaceSnapshot } from "../core/types.js";
 import { getViewerFingerprint, hasViewerFiles, writeOutputs } from "../output/writer.js";
 import { publish, withWriter } from "../output/publish.js";
 import { previousSnapshot, workspaceCache } from "./cache.js";
-import { checkWorkspace, type WorkspaceCheck } from "./check.js";
+import { directoryId, type Candidate } from "./discover.js";
+import { checkMembers, checkWorkspace, type WorkspaceCheck } from "./check.js";
 import { resolveChannels } from "./channels.js";
 import { resolveLinks } from "./links.js";
 import { readClientSchemas } from "./installed.js";
@@ -27,6 +28,27 @@ export interface WorkspaceOptions extends Omit<ScanOptions, "projectPath"> {
   workspace: string;
 }
 
+export interface SelectionOptions extends Omit<ScanOptions, "projectPath"> {
+  directory:string;
+  projects:Candidate[];
+  discovered:number;
+}
+type Options=WorkspaceOptions | SelectionOptions;
+
+async function checkSelection(options:Options) {
+  if ("workspace" in options) return checkWorkspace(options.workspace,options.ignore);
+  const root=resolve(options.directory);
+  const check=await checkMembers(root,{
+    version:1,id:directoryId(basename(root)),environment:"local",
+    projects:options.projects.map(({id,path})=>({id,path})),
+  },options.ignore);
+  if(check.projects.some((p,i)=>p.root!==resolve(root,options.projects[i].path) ||
+    !relative(root,p.root) || relative(root,p.root).startsWith(".."))) {
+    throw new Error("A selected directory moved outside the scan root or became a symlink. Repeat atlas scan.");
+  }
+  return check;
+}
+
 function qualifySite(site: unknown, id: string) {
   return site && typeof site === "object" && "file" in site && typeof site.file === "string"
     ? { ...site, file: id + "/" + site.file } : site;
@@ -35,19 +57,33 @@ function qualifySite(site: unknown, id: string) {
 function qualifyMetadata(input: Record<string, unknown> | undefined, id: string) {
   if (!input) return {};
   const result = { ...input };
-  for (const key of ["evidence", "contractSource"]) if (key in result) result[key] = qualifySite(result[key], id);
+  for (const key of ["evidence", "transportSite", "contractSource", "serviceDeclaration", "methodGap", "methodBinding"]) if (key in result) result[key] = qualifySite(result[key], id);
+  if (input.configuration && typeof input.configuration==="object") {
+    const config=input.configuration as Record<string,unknown>;
+    result.configuration=qualifySite({...config,definition:qualifySite(config.definition,id)},id);
+  }
+  if(typeof input.transportMethod==="string") result.transportMethod=memberId(id,input.transportMethod);
+  for (const key of ["moduleIssues","lifecycle","handlerLifecycle"]) {
+    const facts=input[key];
+    if (Array.isArray(facts)) result[key]=facts.map(site=>{
+      const location=qualifySite(site,id);
+      return site?.sourceMethod && typeof site.sourceMethod==="string" ?
+        {...location as object,sourceMethod:memberId(id,site.sourceMethod)} : location;
+    });
+  }
   if (Array.isArray(input.callSites)) result.callSites = input.callSites.map(site => qualifySite(site, id));
   if (typeof input.edgeId === "string") result.edgeId = memberId(id, input.edgeId);
   return result;
 }
 
-export async function composeWorkspace(options: WorkspaceOptions, scan: (opts: ScanOptions) => Promise<ScanResult>, analysisVersion:number): Promise<ScanResult> {
+export async function composeWorkspace(options: Options, scan: (opts: ScanOptions & {grpcConstants?: GrpcConstant[]}) => Promise<ScanResult>, analysisVersion:number): Promise<ScanResult> {
   const started = Date.now();
-  const check = await checkWorkspace(options.workspace, options.ignore);
+  const check = await checkSelection(options);
   if (check.status === "invalid" || !check.id || !check.environment) {
     throw new Error("Invalid workspace. " + check.issues.map(i => i.code + " " + i.detail).join(", "));
   }
-  const outputPath = workspaceOutput(options.workspace, check.id, options.outputPath);
+  const outputPath = "workspace" in options ? workspaceOutput(options.workspace, check.id, options.outputPath)
+    : resolve(options.directory,options.outputPath ?? ".atlas");
   for (const project of check.projects) {
     const inside = relative(project.root, outputPath).replaceAll("\\", "/");
     if (!inside || (!inside.startsWith("../") && !inside.startsWith(".atlas/") && inside !== "..")) {
@@ -57,15 +93,17 @@ export async function composeWorkspace(options: WorkspaceOptions, scan: (opts: S
   return withWriter(outputPath,()=>compose(options,scan,analysisVersion,check,outputPath,started));
 }
 
-async function compose(options:WorkspaceOptions,scan:(opts:ScanOptions)=>Promise<ScanResult>,
+async function compose(options:Options,scan:(opts:ScanOptions & {grpcConstants?: GrpcConstant[]})=>Promise<ScanResult>,
     analysisVersion:number,check:WorkspaceCheck,outputPath:string,started:number):Promise<ScanResult> {
-  const root = dirname(resolve(options.workspace));
+  const discoveryRoot="directory" in options ? resolve(options.directory) : undefined;
+  const root = "workspace" in options ? dirname(resolve(options.workspace)) : resolve(options.directory);
   const builder = new GraphBuilder();
   const risks: ArchitectureRisk[] = [];
   const stacks = new Map<string, ScanMetadata["detectedStacks"][number]>();
   const checks: (()=>Promise<void>)[] = [];
   const locks = new Map<string, Record<string, { version?: string }>>();
   const workspace: WorkspaceSnapshot = {
+    discovered:"discovered" in options ? options.discovered : undefined,
     id: check.id!, environment: check.environment!, revision: "", projects: [], links: [], packages: [],
     issues: check.issues.map(i => i.code + " " + i.detail),
   };
@@ -82,14 +120,14 @@ async function compose(options:WorkspaceOptions,scan:(opts:ScanOptions)=>Promise
     const cacheId = createHash("sha256").update(project.root).digest("hex").slice(0, 16);
     const memberOutput = resolve(outputPath, "members", id + "-" + cacheId);
     const commit = await checkoutCommit(project.root);
-    const result = await scan({ projectPath: project.root, outputPath: memberOutput,
+    const result = await scan({ projectPath: project.root, outputPath: memberOutput, discoveryRoot, grpcConstants:project.grpcConstants,
       ignore: options.ignore, incremental: options.incremental, debug: options.debug,
       onProgress: progress => options.onProgress?.({ ...progress, message: "[" + id + "] " + progress.message }) });
     const { metadata, graph } = result;
     filesScanned += metadata.filesScanned;
     filesIgnored += metadata.filesIgnored;
     cacheHit &&= !!metadata.cacheHit;
-    checks.push(()=>verifyMember(project.root,memberOutput,metadata.inputFingerprint,commit,options.ignore));
+    checks.push(()=>verifyMember(project.root,memberOutput,metadata.inputFingerprint,commit,options.ignore,discoveryRoot,project.grpcConstants));
     workspace.projects.push({ ...entry, commit, revision: metadata.inputFingerprint, files: metadata.filesScanned,
       routes: graph.stats.byNodeType.route ?? 0 });
     for (const stack of metadata.detectedStacks) stacks.set(stack.name, { ...stack, evidence: [] });
@@ -138,7 +176,7 @@ async function compose(options:WorkspaceOptions,scan:(opts:ScanOptions)=>Promise
     detectedStacks: [...stacks.values()], inputFingerprint: workspace.revision, viewerFingerprint,
   };
   const verify = async () => {
-    if (JSON.stringify(await checkWorkspace(options.workspace, options.ignore))!==JSON.stringify(check)) {
+    if (JSON.stringify(await checkSelection(options))!==JSON.stringify(check)) {
       throw new Error("Workspace changed during the scan. Run atlas scan again.");
     }
     for (const current of checks) await current();

@@ -1,9 +1,10 @@
-import { Node, SyntaxKind, type SourceFile } from "ts-morph";
+import { Node, SyntaxKind, type CallExpression, type SourceFile } from "ts-morph";
 import type { GraphEdge } from "../core/types.js";
 
 export interface NestApplication {
   id: string;
   name: string;
+  bindingName?: string;
   file: string;
   line: number;
   root: string;
@@ -19,6 +20,7 @@ export function isTestSource(file: string): boolean {
 export function discoverApplications(
   sources: Map<string, SourceFile>,
   resolveModule: (name: string, file: string) => string | undefined,
+  onCreate?: (id:string,call:CallExpression)=>void,
 ): NestApplication[] {
   const result: NestApplication[] = [];
   for (const [file, source] of sources) {
@@ -46,15 +48,24 @@ export function discoverApplications(
       const owner = call.getFirstAncestorByKind(SyntaxKind.FunctionDeclaration)?.getName();
       const key = [file, owner, instance, moduleName].filter(Boolean).join("#");
       const id = result.some(app => app.id === key) ? key + "#" + call.getStart() : key;
+      onCreate?.(id,call);
       result.push({ id, name: name || moduleName, root, file, line: call.getStartLineNumber(),
         prefix: literal && !prefixUnknown ? arg.getLiteralText() : "", ...(prefixUnknown ? { prefixUnknown } : {}) });
     }
   }
   const counts = new Map<string, number>();
   for (const app of result) counts.set(app.name, (counts.get(app.name) ?? 0) + 1);
-  return result.map(app => counts.get(app.name)! > 1
-    ? { ...app, name: app.name + " · " + app.root.slice("module:".length).split("@")[0] + " L" + app.line }
-    : app);
+  // Workspace selectors use the entry point, even when display names
+  // include module names and source lines. Never guess between bootstraps.
+  const entry=(file:string)=>file.match(/^(?:apps|services)\/([^/]+)\/src\/main\.[jt]s$/)?.[1] ??
+    (/^src\/main\.[jt]s$/.test(file) ? "main" : undefined);
+  return result.map(app=>{
+    const name=counts.get(app.name)! > 1
+      ? app.name + " · " + app.root.slice("module:".length).split("@")[0] + " L" + app.line : app.name;
+    const key=entry(app.file);
+    const unique=key && !result.some(other=>other!==app && (entry(other.file)===key || other.name===key && counts.get(key)===1));
+    return {...app,name,...(unique && key!==name ? {bindingName:key} : {})};
+  });
 }
 
 // Index declared module relationships before visiting methods. A controller

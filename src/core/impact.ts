@@ -3,9 +3,11 @@ import { searchFields } from "./search.js";
 import { operationFacts, type OperationFacts } from "./infrastructure.js";
 import { migrationFacts, clickHouseFacts, type MigrationFacts, type ClickHouseFacts } from "./data-history.js";
 import { storageFacts, referenceFacts, type StorageFacts } from "./database.js";
-import type { ArchitectureGraph, GraphEdgeType, GraphNodeType, WorkspaceLink, SourceLocation } from "./types.js";
+import type { ArchitectureGraph, GraphEdgeType, GraphNodeType, WorkspaceLink, SourceLocation, ModuleIssue } from "./types.js";
 
 export interface Item {
+  grpc?:{service:string;rpc:string;line:number};
+  moduleIssues?: ModuleIssue[];
   ops?: OperationFacts;
   storage?:StorageFacts;
   migration?: MigrationFacts;
@@ -45,6 +47,7 @@ export interface Relation {
   job?: string;
   inferred?: boolean;
   conditional?: boolean;
+  providerStrategy?: "useClass"|"useExisting"|"useFactory";
   declaration?: {environment?: string; example:boolean; required:boolean};
   detail?: string;
 }
@@ -81,6 +84,8 @@ export function buildCatalog(graph: ArchitectureGraph): Catalog {
       const m = n.metadata ?? {};
       const evidence = m.evidence as { startLine?: number } | undefined;
       return {
+        grpc: n.type==="method" ? m.grpc as Item["grpc"] : undefined,
+        moduleIssues: n.type==="module" ? m.moduleIssues as ModuleIssue[]|undefined : undefined,
         schema: n.type==="rpc_field" || n.type==="rpc_contract" ? {
           version: m.installed ? undefined : versions.get(String(m.projectId)),
           tag:typeof m.tag==="number" ? m.tag : undefined,output:str(m.output)} : undefined,
@@ -111,6 +116,8 @@ export function buildCatalog(graph: ArchitectureGraph): Catalog {
           job:str(m.job),transport:str(m.transport),replicas:typeof m.replicas==="number" ? m.replicas : undefined} : undefined,
         testSites:testSites(e), viaOrm:viaOrm || undefined, reference:referenceFacts(e), id: e.id, type: e.type, from: e.from, to: e.to, job:str(m.job), lines: lines.length ? lines : undefined,
         conditional:m.conditional===true || undefined,
+        providerStrategy:e.type==="references" && (m.providerStrategy==="useClass" || m.providerStrategy==="useExisting" || m.providerStrategy==="useFactory") ?
+          m.providerStrategy : undefined,
         declaration:e.type==="declares" && typeof m.example==="boolean" ?
           {environment:str(m.environment),example:m.example,required:m.required===true} : undefined,
         inferred: !!m.configured || !!m.orm || e.source === "heuristic" || undefined,

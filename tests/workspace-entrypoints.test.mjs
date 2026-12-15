@@ -33,10 +33,17 @@ test("W08 · serve and open resolve the manifest output and guard a different sn
   await once(probe,"listening");
   const {port}=probe.address();
   await new Promise(resolve=>probe.close(resolve));
-  const server=spawn(process.execPath,[cli,"serve",...args,"--port",String(port)],{stdio:["ignore","pipe","pipe"]});
+  const headless = process.platform === "linux";
+  const server=spawn(process.execPath,[cli,"serve",...args,"--port",String(port),...(headless ? ["--open"] : [])],{
+    stdio:["ignore","pipe","pipe"], env:headless ? {...process.env,PATH:folder} : process.env,
+  });
   try {
     const [line]=await once(server.stdout,"data",{signal:AbortSignal.timeout(8000)});
     assert.ok(line.toString().includes("localhost:"+port));
+    if (headless) {
+      const [message] = await once(server.stderr,"data",{signal:AbortSignal.timeout(8000)});
+      assert.ok(message.toString().includes("Open http://localhost:" + port + " manually."));
+    }
     const base="http://127.0.0.1:"+port+"/";
     assert.match(await (await fetch(base)).text(),/data-view="system"/);
     const graph=await (await fetch(base+"graph.json")).json();

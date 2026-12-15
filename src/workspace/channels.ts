@@ -23,12 +23,16 @@ export function resolveChannels(builder: GraphBuilder, check: WorkspaceCheck, is
   const edges = [...builder.edges.values()];
   const producers = edges.filter(e=>e.type === "publishes_to" || e.type === "enqueues");
   const subscriptions = edges.filter(e=>e.type === "delivers_to" &&
-    ((e.metadata?.decorator === "EventPattern" && e.metadata.literalPattern) ||
+    ((e.metadata?.decorator === "EventPattern" && (e.metadata.literalPattern || e.metadata.prefix)) ||
       (e.metadata?.decorator === "Process" && e.metadata.literalQueue && e.metadata.literalJob)));
   for (const channel of check.channels) {
     const [source,app] = channel.from.split("/");
     const { client, transport, cluster, topic } = channel;
     const queue = transport === "bull";
+    const symbolic=(meta:Record<string,unknown>,expected:string)=>{
+      const prefix=meta.prefix as {key:string;suffix:string}|undefined;
+      return !!channel.prefixVariable && prefix?.key===channel.prefixVariable && prefix.suffix===expected;
+    };
     const compatible = (edge:typeof edges[number]) => {
       const m = edge.metadata;
       const caller = builder.nodes.get(edge.from)!;
@@ -36,11 +40,16 @@ export function resolveChannels(builder: GraphBuilder, check: WorkspaceCheck, is
       if (caller.metadata?.projectId !== source || !belongs(caller,app,members.get(source)!) || !m) return false;
       if (queue) return edge.type==="enqueues" && m.transport==="bull" && m.operation==="add" &&
         m.literalQueue && declaration.label===client && m.job===topic;
-      return edge.type==="publishes_to" && m.client===client && m.literalTopic &&
-        ["emit","publish"].includes(String(m.operation)) && declaration.label===topic &&
+      return edge.type==="publishes_to" && m.client===client &&
+        (channel.prefixVariable ? symbolic(m,topic) : m.literalTopic && declaration.label===topic) &&
+        ["emit","publish"].includes(String(m.operation)) &&
         [transport,"nest-microservice"].includes(String(m.transport));
     };
     const publications=producers.filter(compatible);
+    if (!publications.length) issues.push("channel_publisher "+channel.from+" "+transport+" "+client+" "+topic);
+    if (!channel.subscribers.some(s=>matches(s.pattern ?? topic,topic))) {
+      issues.push("channel_subscription "+channel.from+" "+transport+" "+client+" "+topic);
+    }
     const channelLinks: WorkspaceLink[]=[];
     for (const edge of publications) {
       if (!edge.metadata) continue;
@@ -60,28 +69,64 @@ export function resolveChannels(builder: GraphBuilder, check: WorkspaceCheck, is
           id: edge.id + "#" + sub.group, source, destination: project ?? sub.external, caller:caller.id,
           site:{file:site.file,startLine:site.startLine,endLine:site.endLine}, client,
           protocol:transport, operation:topic, status:"unresolved",
-          channel:{id:edge.to,cluster,group:sub.group,replicas:sub.replicas,pattern},
+          applications:source===project ? {from:app,to:targetApp} : undefined,
+          channel:{id:edge.to,cluster,group:sub.group,replicas:sub.replicas,pattern,
+            environment:check.environment,prefix:channel.prefix,prefixVariable:channel.prefixVariable},
         };
         ids.push(link.id);
         channelLinks.push(link);
         const saved=cache.take(link,channel);
         if (saved) {Object.assign(link,saved);continue;}
         if (mixed) { link.status="ambiguous"; link.reason="multiple_publishers"; continue; }
+        const data=link.channel!;
+        // The subscriber inherits the channel scope unless its deployment
+        // explicitly states otherwise. Replicas never create extra edges.
+        for (const field of ["transport","environment","cluster","prefix"] as const) {
+          const expected=channel[field] ?? (field==="environment" ? check.environment : "") ?? "";
+          const actual=sub[field];
+          if (actual!==undefined && actual!==expected) {
+            data.mismatch={field,expected,actual};
+            link.reason="channel_scope";
+            break;
+          }
+        }
+        if (data.mismatch) continue;
         if (sub.external) { link.status="external"; continue; }
         const member = members.get(project);
         if (!member?.available) { link.reason="missing_project"; continue; }
-        const handlers = subscriptions.flatMap(s=>{
-          const m = s.metadata!;
-          const name = builder.nodes.get(s.from)?.label;
-          if (queue ? m.decorator!=="Process" || name!==client || m.job!==topic :
-            m.decorator!=="EventPattern" || name!==pattern) return [];
-          if ((queue ? m.processor : m.consumer) + "." + m.handler !== sub.handler) return [];
-          const handler = builder.nodes.get(s.to)!;
-          return handler.metadata?.projectId === project && belongs(handler,targetApp,member) ? [handler] : [];
+        const named=subscriptions.filter(s=>{
+          const m=s.metadata!;
+          if(!queue && (channel.prefixVariable ? !symbolic(m,pattern) : !m.literalPattern))return false;
+          if (m.decorator!==(queue?"Process":"EventPattern")) return false;
+          if ((queue ? m.processor : m.consumer) + "." + m.handler !== sub.handler) return false;
+          const handler=builder.nodes.get(s.to)!;
+          return handler.metadata?.projectId===project && belongs(handler,targetApp,member);
         });
-        if (handlers.length > 1) { link.status="ambiguous"; link.reason="multiple_handlers"; continue; }
+        const handlers=named.flatMap(s=>{
+          const name=builder.nodes.get(s.from)?.label;
+          const method=builder.nodes.get(s.to)!;
+          if (!name) return [];
+          const declared=s.metadata?.declaredTransport;
+          const mismatch=declared && declared!==transport ? {field:"transport" as const,expected:transport,actual:String(declared)} :
+            queue ? (name!==client ? {field:"queue" as const,expected:client,actual:name} :
+            s.metadata?.job!==topic ? {field:"job" as const,expected:topic,actual:String(s.metadata?.job)} : undefined) :
+            !channel.prefixVariable && name!==pattern ? {field:"pattern" as const,expected:pattern,actual:name} : undefined;
+          if (!mismatch) return [method];
+          if (named.length===1 && method.sourceLocation) {
+            data.mismatch=mismatch;
+            if (mismatch.field==="transport") link.reason="channel_scope";
+            data.candidate={id:method.id,site:method.sourceLocation};
+          }
+          return [];
+        });
+        if (handlers.length>1) {
+          link.status="ambiguous";
+          link.candidates=handlers.map(h=>h.id).sort();
+          link.reason="multiple_handlers";
+          continue;
+        }
         const handler = handlers[0];
-        if (!handler?.sourceLocation) { link.reason="missing_handler"; continue; }
+        if (!handler?.sourceLocation) { link.reason ??= "missing_handler"; continue; }
         link.handler = handler.id;
         link.server = { ...handler.sourceLocation, startLine:Number(handler.metadata?.implementationLine ?? handler.sourceLocation.startLine) };
         link.status = "linked";
@@ -113,6 +158,7 @@ export function resolveChannels(builder: GraphBuilder, check: WorkspaceCheck, is
       const id="outbox:"+[node.id,channel.from,client,topic,cluster].join("/");
       const link:WorkspaceLink={id,protocol:"outbox",source:project,destination:source,client,caller:node.id,
         operation:topic,status:"unresolved",site:{file:node.file!,startLine:site.startLine,endLine:site.endLine},
+        applications:source===project ? {from:app,to:channel.from.split("/")[1]} : undefined,
         outbox:{store:site.store,transport,cluster,groups:[]}};
       links.push(link);
       const sites=pub[0]?.metadata?.callSites as SourceLocation[]|undefined;

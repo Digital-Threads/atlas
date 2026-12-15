@@ -1,3 +1,4 @@
+import { msg } from "./i18n";
 import { type CSSProperties, useEffect, useRef, useState } from "react";
 import { Background, MarkerType, Position, ReactFlow, type Edge, type Node, type ReactFlowInstance } from "@xyflow/react";
 import type { TableInfo, TableLink } from "../src/core/database";
@@ -64,7 +65,7 @@ export function Erd({table,from,to,link,focus,fields,select,visit}:Props) {
       className:"db-card"+(chosen?" db-active":""),focusable:false,selectable:false,
       data:{label:<div className="db-rows" style={{gridAutoRows:rowHeight}}>
         <Button className="db-title nodrag" onClick={()=>focus(t)} title={qualified(t)}
-          aria-label={(chosen?"Открыть таблицу ":"В центр · ")+qualified(t)}>
+          aria-label={(chosen?(msg("Открыть таблицу")+" "):(msg("В центр ·")+" "))+qualified(t)}>
           <Icon name="read"/><span><small>{origin(t)}</small><strong>{t.name}</strong></span><Icon name={chosen?"file":"center"}/>
         </Button>
         {rows.map(c=>{
@@ -73,15 +74,15 @@ export function Erd({table,from,to,link,focus,fields,select,visit}:Props) {
             title={[c.name,c.type].filter(Boolean).join(" · ")}>
             <b>{badge}</b><span>{c.name}</span><small>{c.type??"—"}</small></Button>;
         })}
-        {!rows.length && <small className="db-no-fields">Поля не описаны</small>}
-        {!!hidden && <Button variant="link" className="nodrag db-more" style={{height:more}} onClick={()=>fields(t)}>Все поля · {t.columns.length}</Button>}
+        {!rows.length && <small className="db-no-fields">{msg("Поля не описаны")}</small>}
+        {!!hidden && <Button variant="link" className="nodrag db-more" style={{height:more}} onClick={()=>fields(t)}>{msg("Все поля ·")+" "}{t.columns.length}</Button>}
       </div>},
     });
   }
   if(link && to) {
     const exact=link.kind==="fk";
     const color=exact?"var(--accent)":"var(--inference)";
-    const label=exact?(link.source.length>1?"FK ×"+link.source.length:"FK"):link.kind==="association"?"ORM":"Связь ?";
+    const label=exact?(link.source.length>1?"FK ×"+link.source.length:"FK"):link.kind==="association"?"ORM":msg("Связь ?");
     edges.push({id:"key",source:"left",target:"right",type:"smoothstep",interactionWidth:28,label,
       ariaLabel:label+" · "+qualified(from)+" → "+qualified(to),selectable:false,
       labelStyle:{fontSize:13,fontWeight:600,fill:color},labelBgStyle:{fill:"var(--canvas)"},labelBgPadding:[6,3],
@@ -95,16 +96,16 @@ export function Erd({table,from,to,link,focus,fields,select,visit}:Props) {
       }
     }}>
       {box.w>0 && <ReactFlow id="database" nodes={nodes} edges={edges} defaultViewport={{x:box.w/2,y:box.h/2,zoom:1}} onInit={setFlow}
-        nodesConnectable={false} nodesDraggable={false} deleteKeyCode={null} minZoom={1} maxZoom={1.8}
+        nodesConnectable={false} nodesDraggable={false} deleteKeyCode={null} minZoom={.1} maxZoom={1.8}
         onMove={(_,v)=>setZoom(v.zoom)} onEdgeClick={select}>
         <Background id="db-grid" gap={18} size={1.1} color="var(--grid)"/>
       </ReactFlow>}
     </div>
     <div className="map-tools">
-      <IconButton name="minus" label="Уменьшить схему" disabled={zoom<=1} onClick={()=>center(Math.max(1,zoom-.2))}/>
-      <Button aria-label="Вернуть масштаб схемы" onClick={()=>center(1)}>{Math.round(zoom*100)}%</Button>
-      <IconButton name="plus" label="Увеличить схему" disabled={zoom>=1.8} onClick={()=>center(Math.min(1.8,zoom+.2))}/>
-      <span/><IconButton name="center" label="Вся связь" onClick={()=>center(1)}/>
+      <IconButton name="minus" label={msg("Уменьшить схему")} disabled={zoom<=.1} onClick={()=>center(Math.max(.1,zoom-.2))}/>
+      <Button aria-label={msg("Вернуть масштаб схемы")} onClick={()=>center(1)}>{Math.round(zoom*100)}%</Button>
+      <IconButton name="plus" label={msg("Увеличить схему")} disabled={zoom>=1.8} onClick={()=>center(Math.min(1.8,zoom+.2))}/>
+      <span/><IconButton name="center" label={msg("Вся связь")} onClick={()=>center(1)}/>
     </div>
   </div>;
 }

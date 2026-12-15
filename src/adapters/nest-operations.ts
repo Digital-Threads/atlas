@@ -1,9 +1,30 @@
+import {decoratorUses} from "./nest-decorators.js";
 import { Node, SyntaxKind, VariableDeclarationKind, type MethodDeclaration, type SourceFile } from "ts-morph";
 
 const verbs = new Map(Object.entries({
   Get: "GET", Post: "POST", Put: "PUT", Patch: "PATCH", Delete: "DELETE",
   All: "ALL", Head: "HEAD", Options: "OPTIONS",
 }));
+
+// Accept only explicit string members from this file or a named import
+// already in the scan. Never evaluate initializers or environment variables.
+function enumString(node:Node,files:Map<SourceFile,string>) {
+  if(!Node.isPropertyAccessExpression(node) || !Node.isIdentifier(node.getExpression()))return;
+  const source=node.getSourceFile();
+  const name=node.getExpression().getText();
+  let declaration=source.getEnum(name);
+  if(!declaration)for(const item of source.getImportDeclarations()){
+    const imported=item.getNamedImports().find(n=>(n.getAliasNode()?.getText()??n.getName())===name);
+    if(!imported || imported.isTypeOnly() || item.isTypeOnly())continue;
+    const target=item.getModuleSpecifierSourceFile();
+    if(!target || !files.has(target))return;
+    declaration=target.getEnum(imported.getName());
+    if(!declaration?.isExported())return;
+    break;
+  }
+  const value=declaration?.getMember(node.getName())?.getInitializer();
+  if(value && Node.isStringLiteral(value))return value.getLiteralText();
+}
 
 // Evaluate a small, bounded subset of declarations. Never load user code.
 // Only follow named imports which are already part of the scan.
@@ -37,6 +58,13 @@ export function staticValue(node: Node | undefined, files: Map<SourceFile, strin
     const original = target.getVariableDeclaration(imported.getName());
     if (original?.getVariableStatement()?.isExported() &&
         original.getVariableStatement()?.getDeclarationKind() === VariableDeclarationKind.Const) return follow(original.getInitializer());
+    // Follow explicit re-exports of a constant only inside scanned source files.
+    if (target.getExportDeclarations().some(d=>d.getNamedExports().some(n=>(n.getAliasNode()?.getText() ?? n.getName())===imported.getName()))) {
+      const refs=target.getExportedDeclarations().get(imported.getName());
+      const ref=refs?.length===1 ? refs[0] : undefined;
+      if (Node.isVariableDeclaration(ref) && files.has(ref.getSourceFile()) &&
+          ref.getVariableStatement()?.getDeclarationKind()===VariableDeclarationKind.Const) return follow(ref.getInitializer());
+    }
   }
 }
 
@@ -79,8 +107,24 @@ function field(node: Node | undefined, key: string) {
 
 export function strings(input: Node | undefined, files: Map<SourceFile, string>, depth = 0): string[] {
   if (depth > 1) return [];
+  if(input && Node.isPropertyAccessExpression(input)){
+    const literal=enumString(input,files);
+    if(literal!==undefined)return [literal];
+  }
   const value = staticValue(input, files);
   if (!value) return [];
+  if(Node.isTemplateExpression(value)){
+    let result=value.getHead().getLiteralText();
+    for(const span of value.getTemplateSpans()){
+      const expression=span.getExpression();
+      const part=staticValue(expression,files);
+      const literal=part && (Node.isStringLiteral(part) || Node.isNoSubstitutionTemplateLiteral(part))
+        ? part.getLiteralText() : enumString(expression,files);
+      if(literal===undefined)return [];
+      result+=literal+span.getLiteral().getLiteralText();
+    }
+    return [result];
+  }
   if (Node.isStringLiteral(value) || Node.isNoSubstitutionTemplateLiteral(value)) return [value.getLiteralText()];
   if (Node.isArrayLiteralExpression(value)) {
     const result = new Set<string>();
@@ -95,23 +139,23 @@ export function strings(input: Node | undefined, files: Map<SourceFile, string>,
 }
 
 export function httpOperations(method: MethodDeclaration, files: Map<SourceFile, string>, prefix: string) {
-  const controller = method.getFirstAncestorByKindOrThrow(SyntaxKind.ClassDeclaration).getDecorator("Controller");
-  const arg = controller?.getArguments()[0];
+  const controller=decoratorUses(method.getFirstAncestorByKindOrThrow(SyntaxKind.ClassDeclaration),files).find(u=>u.name==="Controller");
+  const arg=controller?.args[0];
   const options = staticValue(arg, files);
   const object = options && Node.isObjectLiteralExpression(options) ? options : undefined;
   const base = object ? field(object, "path") : arg;
   const paths = !base && (!arg || (object && !object.getProperty("path") && !object.getProperties().some(Node.isSpreadAssignment)))
     ? [""] : strings(base, files);
-  const versionArg = method.getDecorator("Version")?.getArguments()[0] ?? field(object, "version");
+  const uses=decoratorUses(method,files);
+  const versionArg = uses.find(d=>d.name==="Version")?.args[0] ?? field(object, "version");
   const hostArg = field(object, "host");
   const versions = strings(versionArg, files);
   const hosts = strings(hostArg, files);
   const unknownConstraint = !!((versionArg && !versions.length) || (hostArg && !hosts.length));
-  return method.getDecorators().flatMap(decorator => {
-    const name = decorator.getName();
+  return uses.flatMap(({name,decorator,args}) => {
     const isContract = name === "TsRestHandler";
     if (!isContract && !verbs.has(name)) return [];
-    const entry = decorator.getArguments()[0];
+    const entry=args[0];
     const contract = isContract ? staticValue(entry, files) : undefined;
     const declared = strings(field(contract, "method"), files);
     const verb = isContract ? (declared.length === 1 && [...verbs.values()].includes(declared[0]) ? declared[0] : undefined)

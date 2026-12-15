@@ -12,7 +12,7 @@ export async function checkJourney(browser,out,single,system) {
     for(const width of [1280,390,360,768,1440]) {
       const http=width===768 || width===1440;
       const base=http?host:disk(single);
-      const page=await browser.newPage({viewport:{width,height:width<=760?844:720},offline:!http,reducedMotion:"reduce"});
+      const page=await browser.newPage({locale:"ru-RU",viewport:{width,height:width<=760?844:720},offline:!http,reducedMotion:"reduce"});
       page.setDefaultTimeout(4500);
       const errors=[];
       page.on("request",r=>{if(!r.url().startsWith(host) && !r.url().startsWith("file:"))errors.push("external request");});
@@ -51,8 +51,10 @@ export async function checkJourney(browser,out,single,system) {
       try {
         await page.goto(base);
         await page.locator(".lib-stats").waitFor();
-        if(await page.locator(".lib-tabs").isVisible()) await page.locator(".lib-tabs").getByRole("button",{name:"Путь",exact:true}).click();
+        if(await page.locator(".lib-tabs").isVisible()) await page.locator(".lib-tabs").getByRole("button",{name:"Путь А–Б",exact:true}).click();
         else await page.getByLabel("Раздел").selectOption("path");
+        assert.equal(await chart.count(),0);
+        await button("Показать пример").click();
         await visible("User");
         await snap("path");
         assert.equal(await chart.locator(".react-flow__edge").count(),4);
@@ -172,6 +174,15 @@ async function longChain(page,visible,button,disk) {
   await visible("ChainService.step39");
   await button("Вертикальная раскладка").click();
   await visible("ChainService.step39");
+  await button("Вписать путь").click();
+  await page.waitForFunction(()=>{
+    const area=document.querySelector(".journey-scene").getBoundingClientRect();
+    const cards=[...document.querySelectorAll(".journey-scene .react-flow__node")];
+    return cards.length===40 && cards.every(card=>{
+      const r=card.getBoundingClientRect();
+      return r.x>=area.x && r.y>=area.y && r.bottom<=area.bottom && r.right<=area.right;
+    });
+  });
   await button("Увеличить путь").click();
   await visible("ChainService.step39");
   await page.setViewportSize({width:768,height:1024});

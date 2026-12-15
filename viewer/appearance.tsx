@@ -1,9 +1,10 @@
+import { msg } from "./i18n";
 import { useLayoutEffect, useState } from "react";
 import { Button, Dialog, IconButton, Segments } from "./ui";
 import { Icon } from "./icon";
 
-const palettes = { default: "Графит", teal: "Лагуна", violet: "Ирис" };
-const shapes = { default: "Обычные", soft: "Мягкие", square: "Прямые" };
+const palettes = { default: msg("Графит"), teal: msg("Лагуна"), violet: msg("Ирис") };
+const shapes = { default: msg("Обычные"), soft: msg("Мягкие"), square: msg("Прямые") };
 type Preferences = { palette: keyof typeof palettes; shape: keyof typeof shapes };
 const defaults: Preferences = { palette: "default", shape: "default" };
 
@@ -42,14 +43,14 @@ export function Appearance({ settings, save, close }: ReturnType<typeof useAppea
     apply(settings);
     close();
   }
-  return <Dialog title="Оформление" className="appearance" close={cancel}>
+  return <Dialog title={msg("Оформление")} className="appearance" close={cancel}>
     <div className="appearance-content">
       <div className="appearance-title">
-        <h2>Оформление</h2>
-        <IconButton name="close" label="Закрыть" onClick={cancel}/>
+        <h2>{msg("Оформление")}</h2>
+        <IconButton name="close" label={msg("Закрыть")} onClick={cancel}/>
       </div>
-      <h3>Палитра</h3>
-      <div className="palettes" role="group" aria-label="Палитра">
+      <h3>{msg("Палитра")}</h3>
+      <div className="palettes" role="group" aria-label={msg("Палитра")}>
         {(Object.keys(palettes) as Preferences["palette"][]).map(palette =>
           <Button key={palette} variant="outline" aria-pressed={draft.palette === palette}
             onClick={() => setDraft({ ...draft, palette })}>
@@ -58,16 +59,16 @@ export function Appearance({ settings, save, close }: ReturnType<typeof useAppea
             {draft.palette === palette && <Icon name="check" size={18}/>}
           </Button>)}
       </div>
-      <h3>Углы кнопок и карточек</h3>
-      <Segments label="Углы кнопок и карточек">
+      <h3>{msg("Углы кнопок и карточек")}</h3>
+      <Segments label={msg("Углы кнопок и карточек")}>
         {(Object.keys(shapes) as Preferences["shape"][]).map(shape =>
           <Button key={shape} aria-pressed={draft.shape === shape}
             onClick={() => setDraft({ ...draft, shape })}>{shapes[shape]}</Button>)}
       </Segments>
       <div className="appearance-actions">
-        <Button variant="link" onClick={() => setDraft(defaults)}>Сбросить</Button>
-        <Button variant="outline" onClick={cancel}>Отмена</Button>
-        <Button variant="primary" onClick={() => { save(draft); close(); }}>Применить</Button>
+        <Button variant="link" onClick={() => setDraft(defaults)}>{msg("Сбросить")}</Button>
+        <Button variant="outline" onClick={cancel}>{msg("Отмена")}</Button>
+        <Button variant="primary" onClick={() => { save(draft); close(); }}>{msg("Применить")}</Button>
       </div>
     </div>
   </Dialog>;

@@ -1,7 +1,9 @@
-import type { DetectedStack, GraphEdge, GraphNode, ScannedFile } from "../core/types.js";
+import type { GrpcConstant, DetectedStack, GraphEdge, GraphNode, ScannedFile } from "../core/types.js";
 
 export interface AdapterContext {
   projectRoot: string;
+  packages?:Set<string>;
+  grpcConstants?: GrpcConstant[];
   files: ScannedFile[];
   detectedStacks: DetectedStack[];
   readFile: (file: ScannedFile) => Promise<string>;
