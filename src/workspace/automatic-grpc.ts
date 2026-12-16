@@ -15,6 +15,41 @@ const key=(project:string,namespace:string,name:string)=>JSON.stringify([project
 export function automaticGrpc(builder:GraphBuilder, schemas:ClientSchemas, packages:WorkspaceSnapshot["packages"],
   match:(wire:string,method:string,generated:boolean)=>boolean) {
   const byToken=new Map<string,Operation[]>();
+  // Build the index before adding any service links. A resolved RPC must
+  // never become evidence for another client's owning application.
+  const callers=new Map<string,Set<string>>();
+  const controllers=new Map<string,string>(), registered=new Set<string>(), conditional=new Set<string>();
+  for(const edge of builder.edges.values()){
+    if(edge.type==="calls" && !edge.metadata?.workspaceLink && !edge.metadata?.methodGap){
+      const group=callers.get(edge.to)??new Set<string>();
+      group.add(edge.from);
+      callers.set(edge.to,group);
+    }
+    if(edge.type==="has_method" && builder.nodes.get(edge.from)?.type==="controller")controllers.set(edge.to,edge.from);
+    if(edge.type==="contains" && builder.nodes.get(edge.from)?.type==="module")registered.add(edge.to);
+    if(edge.type==="references" && edge.metadata?.conditional && edge.metadata.moduleProperty==="controllers")conditional.add(edge.to);
+  }
+  function sourceApplications(link:WorkspaceLink) {
+    const applications=new Map<string,GraphNode>();
+    const seen=new Set([link.caller]);
+    let incomplete=false;
+    for(const id of seen){
+      const n=builder.nodes.get(id);
+      if(!n?.sourceLocation || n.metadata?.projectId!==link.source || (n.type!=="method" && n.type!=="function")){
+        incomplete=true;
+        continue;
+      }
+      const apps=n.metadata?.bindingApps??n.metadata?.apps;
+      if(Array.isArray(apps) && apps.length){
+        for(const app of apps)applications.set(link.source+"/"+app,n);
+        continue;
+      }
+      const incoming=callers.get(id);
+      if(!incoming?.size)incomplete=true;
+      else for(const parent of incoming)seen.add(parent);
+    }
+    return {applications,incomplete};
+  }
   for (const row of packages) {
     if (row.status==="conflict" || row.status==="unknown" || !row.packageVersion) continue;
     const local=schemas.get(row.consumer+"/"+row.provider);
@@ -76,7 +111,20 @@ export function automaticGrpc(builder:GraphBuilder, schemas:ClientSchemas, packa
   }
   return (link:WorkspaceLink,ref:Hint,rpc:string,from:string[],receivers:GraphNode[],matches:(wire:string)=>boolean)=>{
     const entries=byToken.get(key(link.source,link.client,ref.name))?.filter(op=>matches(String(op.node.metadata?.rpc)))??[];
-    if (entries.length!==1 || from.length!==1) return;
+    if(entries.length!==1)return;
+    let senderEvidence:NonNullable<WorkspaceLink["automatic"]>["senderEvidence"];
+    if(!from.length && link.review){
+      const {applications,incomplete}=sourceApplications(link);
+      from=[...applications.keys()].sort();
+      link.review.from=from;
+      if(incomplete || from.length!==1){
+        link.reason=from.length>1?"shared_sender":"unknown_sender";
+        return;
+      }
+      const origin=applications.get(from[0])!;
+      senderEvidence={...origin.sourceLocation!,label:origin.label};
+    }
+    if(from.length!==1)return;
     const operation=entries[0].node.metadata!;
     // An explicit @GrpcMethod may use a string constant instead of importing
     // the client token. Include it in collision checks before selecting anyone.
@@ -92,12 +140,27 @@ export function automaticGrpc(builder:GraphBuilder, schemas:ClientSchemas, packa
       const group=factories.get(entries[0].provider+"/"+entries[0].node.label);
       if(group?.length){
         link.review.possibleEntries=[...new Set(group.map(n=>n.id))].sort();
+        link.reason="unverified_rpc_address";
         link.review.factories={client:entries[0].version,servers:Object.fromEntries(group.map(f=>[f.id,f.version]))};
       }
       return;
     }
     const {node,version,locked}=entries[0];
-    // Missing listener metadata cannot eliminate a competing registration.
+    // A method declaration alone is not a Nest registration. Only prefer a
+    // controller with a module edge and a matching bootstrap. Retain every
+    // other declaration as evidence. Conditional registrations still compete.
+    let otherDeclarations:NonNullable<WorkspaceLink["automatic"]>["otherDeclarations"];
+    if(receivers.length>1){
+      const candidates=receivers.filter(n=>{
+        const owner=controllers.get(n.id);
+        return !owner || registered.has(owner) || conditional.has(owner) || n.metadata?.apps || (n.metadata?.grpcListeners as Listener[]|undefined)?.length;
+      });
+      if(candidates.length===1 && registered.has(controllers.get(candidates[0].id)!) &&
+          (candidates[0].metadata?.grpcListeners as Listener[]|undefined)?.some(l=>l.pkg===link.client)){
+        otherDeclarations=receivers.filter(n=>n!==candidates[0]).map(n=>({...n.sourceLocation!,label:n.label}));
+        receivers=candidates;
+      }
+    }
     if(receivers.length>1){
       link.status="ambiguous";
       link.reason="multiple_handlers";
@@ -118,7 +181,7 @@ export function automaticGrpc(builder:GraphBuilder, schemas:ClientSchemas, packa
     if(!builder.hasNode(id))builder.addNode({...node,id,metadata:{...node.metadata,projectId:link.source,installed:true}});
     link.contract={id,...node.sourceLocation!,installed:locked,packageVersion:version,client:{...node.sourceLocation!,version},comparison:"unknown"};
     link.operation=node.label;
-    link.automatic={module:ref.module,token:ref.name,method:rpc,decorator:direct.includes(handler)||undefined,listener:{file:link.source+"/"+listener.file,startLine:listener.line}};
+    link.automatic={module:ref.module,token:ref.name,method:rpc,senderEvidence,otherDeclarations,decorator:direct.includes(handler)||undefined,listener:{file:link.source+"/"+listener.file,startLine:listener.line}};
     link.applications={from:from[0].slice(link.source.length+1),to:listener.app};
     link.destination=link.source;
     link.status="linked";

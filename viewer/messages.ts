@@ -1,5 +1,16 @@
 // The Russian source copy doubles as the type-checked message key.
 export const english = {
+  "gRPC · проверить адрес сервера": "gRPC · verify server address",
+  "gRPC · неизвестен отправитель": "gRPC · unknown sender",
+  "gRPC · несколько отправителей": "gRPC · multiple senders",
+  "gRPC · нет совпадений в коде сервера": "gRPC · no matching server code",
+  "HTTP · домен в коде": "HTTP · host in code",
+  "HTTP · адрес из настроек": "HTTP · configured address",
+  "Контракт найден. Не удалось проследить все вызовы до приложения-отправителя.": "Contract found. Some calls could not be traced back to a sending application.",
+  "У общего клиента несколько приложений-отправителей. Сверьте адрес в каждом из них.": "Multiple applications use this shared client. Check the destination in each application.",
+  "Операция совпала с фабрикой обработчиков. Проверьте адрес сервера в настройках клиента.": "The operation matches a handler factory. Check the server address in the client settings.",
+  "Приложение найдено по вызывающему методу": "Application inferred from the calling method",
+  "Есть ещё объявление без видимой регистрации в модуле": "Another declaration has no visible module registration",
   "Операция из контракта клиента совпала с @GrpcMethod и пакетом на сервере. Адрес сервера при запуске не проверен.": "The client contract operation matches @GrpcMethod and the server package. The runtime server address is unverified.",
   "К месту вызова": "Back to call site",
   "Возможный обработчик": "Possible handler",

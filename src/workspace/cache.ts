@@ -9,7 +9,7 @@ import type {ClientSchemas} from "./installed.js";
 const digest=(value:unknown)=>createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
 // Changes to workspace resolution rules must invalidate old matches even when every local graph is reusable.
-const format=17;
+const format=18;
 
 export async function previousSnapshot(output:string,root:string,id:string) {
   try {
@@ -63,7 +63,7 @@ export function workspaceCache(
     const value=signature(link.source,link.client,channel);
     linkInputs[link.id]=value;
     const previousLink=links.get(link.id);
-    if (!previousLink || previousLink.automatic || previous?.metadata.linkInputs?.[link.id]!==value ||
+    if (!previousLink || previousLink.automatic || previousLink.review?.factories || previous?.metadata.linkInputs?.[link.id]!==value ||
         previousLink.contract?.comparison==="client_only") return;
     reusedLinks++;
     const result={...previousLink};

@@ -3,7 +3,7 @@ import { checkoutCommit, verifyMember } from "./revision.js";
 import { exclusions } from "../scanner/exclusions.js";
 import { createHash } from "node:crypto";
 import { ATLAS_VERSION } from "../version.js";
-import { stat, writeFile } from "node:fs/promises";
+import { realpath, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, relative, resolve } from "node:path";
 import { GraphBuilder } from "../core/graph.js";
 import type { ArchitectureRisk, GrpcConstant, ScanMetadata, ScanOptions, ScanResult, WorkspaceSnapshot } from "../core/types.js";
@@ -85,6 +85,10 @@ function qualifyMetadata(input: Record<string, unknown> | undefined, id: string)
 
 export async function composeWorkspace(options: Options, scan: (opts: ScanOptions & {grpcConstants?: GrpcConstant[]}) => Promise<ScanResult>, analysisVersion:number): Promise<ScanResult> {
   const started = Date.now();
+  // Windows can shorten TEMP to an 8.3 alias and macOS aliases /var.
+  // Canonicalize only the selected root. Compare each member to its
+  // original relative path so a substituted child symlink is still rejected.
+  if ("directory" in options) options={...options,directory:await realpath(resolve(options.directory))};
   const check = await checkSelection(options);
   if (check.status === "invalid" || !check.id || !check.environment) {
     throw new Error("Invalid workspace. " + check.issues.map(i => i.code + " " + i.detail).join(", "));

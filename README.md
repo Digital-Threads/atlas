@@ -676,8 +676,11 @@ your workspace includes multiple copies of the same application.
 - In **Map → Service links**, filter for automatic matches. For a NestJS
   unary gRPC call, discovery checks the client token, installed contract,
   owning application, server package and a unique local handler. The server
-  may use a generated decorator or an explicit `@GrpcMethod`. The detail
-  panel links the evidence to source. This is a static path. Verify the
+  may use a generated decorator or an explicit `@GrpcMethod`. For shared
+  clients Atlas follows local calls back to the sending application. An
+  extra declaration without visible module registration is listed beside
+  the registered handler. Multiple or conditional registrations stay open
+  for review. Filter service links by the reason a call needs review. This is a static path. Verify the
   actual server address in your environment. Explicit workspace bindings
   take precedence.
 - An independently registered grpc-js handler factory can be inspected

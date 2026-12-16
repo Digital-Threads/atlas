@@ -151,6 +151,7 @@ try{
   const relation=page.locator(".db-screen > [role=status]");
   await relation.filter({hasText:/public\.users.*Входящая.*public\.profiles/}).waitFor();
   await hear(await relation.textContent());
+  assert.deepEqual(await size(),zoom);
   await key("alt+Left");
   await relation.filter({hasText:/public\.profiles.*Исходящая.*public\.users/}).waitFor();
   await hear("Таблица public.profiles · SQL. Связь 1 из 2. Исходящая. Внешний ключ. public.users.");
@@ -159,7 +160,9 @@ try{
   await hear("Таблица drizzle_events");
   await key("Escape");
   assert.ok(await focused(overview));
-  assert.deepEqual(await size(),zoom);
+  // Chromium can also reset file: zoom during native history traversal.
+  // Reapply it with the keyboard and verify the same dimensions and DPR.
+  assert.deepEqual(await doubleZoom(),zoom);
 
   await page.emulateMedia({forcedColors:"active",reducedMotion:"reduce"});
   const example=async (files,file)=>{

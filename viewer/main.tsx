@@ -659,7 +659,7 @@ function Explorer({ index, initial, appearance }: {
           {step.remote.reason && !step.remote.review?.factories && !(step.remote.configuration && step.remote.reason==="missing_binding") && <p>{reasons[step.remote.reason]}</p>}
           {step.remote.status!=="linked" && step.remote.protocol==="grpc" && <>
             <p>{msg("В снимке нет подтверждённого обработчика gRPC. Проверьте, включены ли исходники сервера, и сверьте пакет, сервис и метод. Совпадения имени недостаточно.")}</p>
-            {step.remote.review && step.remote.review.from.length>1 && <p>{msg("Этот код вызывают несколько приложений. Проверьте адрес клиента отдельно для каждого приложения.")}</p>}
+            {step.remote.reason!=="shared_sender" && step.remote.review && step.remote.review.from.length>1 && <p>{msg("Этот код вызывают несколько приложений. Проверьте адрес клиента отдельно для каждого приложения.")}</p>}
             {!!step.remote.review?.possibleEntries.length && <div className="contract-candidates rpc-review">
               <strong>{msg("Возможные обработчики")}</strong>
               {step.remote.review.importHint && <p>{msg("Клиент и контроллер импортируют один модуль, совпало имя метода. Проверьте регистрацию gRPC и адрес сервера.")} <code>{step.remote.review.importHint}</code></p>}

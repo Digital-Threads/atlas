@@ -117,12 +117,41 @@ export function MessageMatches({catalog,links,move,compact=false,project}:{
   </div>;
 }
 
+const reviewLabels={
+  unverified_rpc_address:msg("gRPC · проверить адрес сервера"),
+  unknown_sender:msg("gRPC · неизвестен отправитель"),
+  shared_sender:msg("gRPC · несколько отправителей"),
+  grpc_handler:msg("gRPC · нет совпадений в коде сервера"),
+  http_domain:msg("HTTP · домен в коде"),
+  http_config:msg("HTTP · адрес из настроек"),
+};
+function reviewGroup(link:WorkspaceLink):keyof typeof reviewLabels | undefined {
+  if (link.status!=="unresolved")return;
+  if (link.protocol==="http" && !link.destination && !link.addressConflict) {
+    if(link.configuration)return "http_config";
+    if(/^[a-z0-9.-]+\.[a-z][a-z0-9-]*$/i.test(link.client))return "http_domain";
+  }
+  if(link.protocol!=="grpc")return;
+  if(link.reason==="unverified_rpc_address" || link.reason==="unknown_sender" || link.reason==="shared_sender")return link.reason;
+  if(link.review && !link.review.possibleEntries.length)return "grpc_handler";
+}
+function callStatus(link:WorkspaceLink) {
+  const group=reviewGroup(link);
+  return group ? reviewLabels[group] : link.automatic?msg("Найдено автоматически по коду"):statuses[link.status];
+}
+
 export function CallList({workspace,page,move}:{workspace:WorkspaceSnapshot;page:Page;move:Move}) {
   const input=useRef<HTMLInputElement>(null);
   const scope=workspace.links.filter(l=>!page.project || involvesProject(l,page.project));
   const term=page.match?.trim().toLowerCase();
   const automatic=scope.filter(l=>l.automatic).length;
-  const matches=scope.filter(l=>(!page.status || (page.status==="automatic"?!!l.automatic:page.status===l.status)) &&
+  const groups=new Map<keyof typeof reviewLabels,number>();
+  for (const link of scope) {
+    const group=reviewGroup(link);
+    if(group)groups.set(group,(groups.get(group)??0)+1);
+  }
+  const matches=scope.filter(l=>(!page.status || (page.status==="automatic"?!!l.automatic:
+    page.status===l.status || page.status===reviewGroup(l))) &&
     (!term || [serviceTitle(l),l.caller,l.operation,l.client,l.site.file,l.server?.file,l.channel?.group]
       .some(label=>label?.toLowerCase().includes(term))));
   const max=Math.max(30,Number(page.at)||0);
@@ -141,12 +170,15 @@ export function CallList({workspace,page,move}:{workspace:WorkspaceSnapshot;page
         <option value="">{msg("Все статусы")}</option>
         {!!automatic && <option value="automatic">{msg("Найдено автоматически по коду")} · {automatic}</option>}
         {[...new Set(scope.map(l=>l.status))].map(s=><option key={s} value={s}>{statuses[s]} · {scope.filter(l=>l.status===s).length}</option>)}
+        {!!groups.size && <optgroup label={msg("Что проверить")}>
+          {[...groups].map(([group,count])=><option key={group} value={group}>{reviewLabels[group]} · {count}</option>)}
+        </optgroup>}
       </Select>
     </div>
     <p role="status">{msg("Найдено")} · {matches.length} {msg("из")} {scope.length}</p>
     {matches.slice(0,max).map(link=><Button className="lib-row" key={link.id} onClick={()=>move({
       tab:"map",mode:"links",pick:link.id,project:page.project??link.source})}>
-      <span><strong>{serviceTitle(link)}</strong><small>{link.operation} · {link.automatic?msg("Найдено автоматически по коду"):statuses[link.status]}</small><small>{callSite(link)}</small></span><Icon name="right"/>
+      <span><strong>{serviceTitle(link)}</strong><small>{link.operation} · {callStatus(link)}</small><small>{callSite(link)}</small></span><Icon name="right"/>
     </Button>)}
     {max<matches.length && <Button variant="outline" onClick={()=>move({...page,at:String(max+30)},true)}>{msg("Ещё результаты")}</Button>}
     {!matches.length && <Button variant="link" onClick={()=>{move({tab:"map",mode:"calls"});input.current?.focus();}}>{msg("Сбросить фильтры")}</Button>}
@@ -158,8 +190,8 @@ export function ProjectLinks({links,move,project}:{links:WorkspaceLink[];move:Mo
   const automatic=links.filter(l=>l.automatic).length;
   const external=links.filter(l=>l.status==="external").length;
   const unverified=links.length-confirmed-external;
-  const domains=links.filter(l=>l.protocol==="http" && !l.configuration && !l.destination);
-  const byConfig=links.filter(l=>l.protocol==="http" && l.configuration && !l.destination);
+  const domains=links.filter(l=>reviewGroup(l)==="http_domain");
+  const byConfig=links.filter(l=>reviewGroup(l)==="http_config");
   const priority=(l:WorkspaceLink)=>l.addressConflict ? -1 : l.status==="linked" ? 0 : l.collection || l.addressPath ? 1 : l.configuration ? 2 : 3;
   const first=[...links].sort((a,b)=>priority(a)-priority(b));
   return <div className="project-links">
@@ -176,7 +208,7 @@ export function ProjectLinks({links,move,project}:{links:WorkspaceLink[];move:Mo
     {first.slice(0,5).map(l=><Button className="lib-row" key={l.id}
       onClick={()=>move({tab:"map",mode:"links",project:project ?? l.source,pick:l.id})}>
       <Icon name={l.status==="linked"?"path":"external"}/>
-      <span>{serviceTitle(l)}<small>{l.operation} · {l.automatic?msg("Найдено автоматически по коду"):statuses[l.status]}</small>
+      <span>{serviceTitle(l)}<small>{l.operation} · {callStatus(l)}</small>
         {(l.applications || l.protocol==="http") && <small>{callSite(l)}</small>}</span><Icon name="right"/>
     </Button>)}
     {links.length>5 && <Button variant="link" onClick={()=>move({tab:"map",mode:"calls",project})}>{msg("Все вызовы ·")+" "}{links.length}</Button>}

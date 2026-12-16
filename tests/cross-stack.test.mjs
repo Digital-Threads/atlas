@@ -1,6 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {mkdtemp,writeFile,symlink,mkdir} from "node:fs/promises";
+import {mkdtemp,writeFile,symlink,mkdir,readFile} from "node:fs/promises";
 import {resolve} from "node:path";
 import {tmpdir} from "node:os";
 import {requestAdvice,requestFlow,buildRequestIndex,clientCallers} from "../dist/index.js";
@@ -103,6 +103,7 @@ test("grpc-js factory stays separate when only the operation is shared across tw
   assert.equal(link.status,"unresolved");
   assert.equal(link.handler,undefined);
   const [id]=link.review.possibleEntries;
+  assert.equal(link.reason,"unverified_rpc_address");
   assert.deepEqual(link.review.factories,{client:"1.0.0",servers:{[id]:"0.8.0"}});
   const f=buildRequestIndex(graph);
   assert.equal(f.background.filter(b=>b.project==="service").length,1);
@@ -137,4 +138,58 @@ test("an explicit local gRPC decorator has to agree with the installed client an
   await writeFile(file,explicit);
   await writeFile(resolve(root,"app/apps/library/src/conflict.ts"),receiver.replaceAll("BooksController","Duplicate"));
   assert.equal((await link()).status,"ambiguous");
+});
+
+test("a static controller registration takes precedence over a detached declaration but not a conditional registration",async()=>{
+  const root=await cross();
+  const path=resolve(root,"app/apps/library/src/retired.ts");
+  const orphan=receiver.split("@Module(")[0].replaceAll("BooksController","Retired");
+  await writeFile(path,orphan);
+  const [link]=(await discover(root)).graph.workspace.links;
+  assert.equal(link.status,"linked");
+  assert.match(link.handler,/BooksController/);
+  assert.deepEqual(link.automatic.otherDeclarations.map(n=>n.label),["Retired.list"]);
+  await writeFile(path,orphan+'\n@Module({controllers: enabled ? [Retired] : []}) class Branch {}');
+  const [conditional]=(await discover(root)).graph.workspace.links;
+  assert.equal(conditional.status,"ambiguous");
+  assert.equal(conditional.handler,undefined);
+});
+
+test("a shared gRPC caller needs a unique application reachable through local calls",async()=>{
+  const root=await cross();
+  const app=resolve(root,"app");
+  const pkg=await readFile(resolve(app,"package.json"));
+  const front=`
+    import {Controller, Get, Module} from "@nestjs/common";
+    import {NestFactory} from "@nestjs/core";
+    import {SharedBooks} from "../../../libs/shop";
+    @Controller("books") class WebController {
+      constructor(private shared:SharedBooks){}
+      @Get() home(){return this.shared.list()}
+    }
+    @Module({controllers:[WebController]}) class WebModule {}
+    async function boot(){const app=await NestFactory.create(WebModule)}`;
+  await writeSources(app,{
+    "package.json":pkg,
+    "libs/shop.ts":`
+      import {Inject,Injectable} from "@nestjs/common";
+      import {BOOKS_SERVICE_NAME} from "@sdk/books";
+      @Injectable() export class SharedBooks {
+        constructor(@Inject("books.v1") private client:ClientGrpc){}
+        list(){const books=this.client.getService(BOOKS_SERVICE_NAME);return books.list({})}
+      }`,
+    "apps/web/src/main.ts":""
+  });
+  const scan=async()=>(await discover(root)).graph.workspace.links[0];
+  assert.equal((await scan()).reason,"unknown_sender");
+  await writeFile(resolve(app,"apps/web/src/main.ts"),front);
+  const link=await scan();
+  assert.equal(link.status,"linked");
+  assert.deepEqual(link.applications,{from:"web",to:"library"});
+  assert.equal(link.automatic.senderEvidence.label,"WebController.home");
+  await writeSources(app,{"package.json":pkg,"apps/mobile/src/main.ts":front.replaceAll("Web","Mobile")});
+  const many=await scan();
+  assert.equal(many.reason,"shared_sender");
+  assert.deepEqual(many.review.from,["app/mobile","app/web"]);
+  assert.equal(many.handler,undefined);
 });

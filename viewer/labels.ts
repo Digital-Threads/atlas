@@ -23,6 +23,9 @@ export const protocols = {outbox:"Outbox",grpc:"gRPC",http:"HTTP",graphql:"Graph
 export const statuses = { linked:msg("Связь найдена"), external:msg("Внешний сервис"), ambiguous:msg("Несколько адресатов"),
   incompatible:msg("Пути не совпадают"), unresolved:msg("Не подтверждена") };
 export const reasons: Record<string, string> = {
+  unknown_sender: msg("Контракт найден. Не удалось проследить все вызовы до приложения-отправителя."),
+  shared_sender: msg("У общего клиента несколько приложений-отправителей. Сверьте адрес в каждом из них."),
+  unverified_rpc_address: msg("Операция совпала с фабрикой обработчиков. Проверьте адрес сервера в настройках клиента."),
   address_conflict: msg("В этом приложении найден маршрут без добавленной части. Уточните, должен ли клиент добавлять её, и проверьте правила шлюза."),
   endpoint_mismatch: msg("Адрес запроса отличается от пути к схеме GraphQL в выбранном окружении."),
   unknown_operation: msg("Не удалось выделить одно корневое поле GraphQL. Проверьте документ и выбранную операцию."),

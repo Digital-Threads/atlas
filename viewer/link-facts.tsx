@@ -17,6 +17,10 @@ export function AddressSource({link,open}:{link:WorkspaceLink;open:(line:number)
       <p>{link.automatic.decorator ? msg("Операция из контракта клиента совпала с @GrpcMethod и пакетом на сервере. Адрес сервера при запуске не проверен.") :
         msg("У клиента и сервера совпали импорт, операция установленного контракта и пакет gRPC. Адрес сервера при запуске не проверен.")}</p>
       <code>{link.automatic.module} · {link.automatic.token}</code>
+      {link.automatic.senderEvidence && <small>{msg("Приложение найдено по вызывающему методу")} · {link.automatic.senderEvidence.label} · {link.automatic.senderEvidence.file} · L{link.automatic.senderEvidence.startLine}</small>}
+      {link.automatic.otherDeclarations?.map(site=><small key={site.file+":"+site.startLine}>
+        {msg("Есть ещё объявление без видимой регистрации в модуле")} · {site.label} · {site.file} · L{site.startLine}
+      </small>)}
       <small>{msg("Приложение сервера")} · {link.automatic.listener.file} · L{link.automatic.listener.startLine}</small>
     </section>}
     {review && !link.addressConflict && <section className="review-binding">

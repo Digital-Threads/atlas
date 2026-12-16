@@ -124,7 +124,11 @@ export interface GrpcConstant extends SourceLocation {
 }
 
 export interface WorkspaceLink {
-  automatic?:{module:string;token:string;method:string;decorator?:boolean;listener:SourceLocation};
+  automatic?:{
+    module:string;token:string;method:string;decorator?:boolean;listener:SourceLocation;
+    senderEvidence?:SourceLocation & {label:string};
+    otherDeclarations?:(SourceLocation & {label:string})[];
+  };
   review?: {
     from:string[]; configured:string[]; possibleEntries:string[]; importHint?:string;
     factories?:{client:string;servers:Record<string,string>};

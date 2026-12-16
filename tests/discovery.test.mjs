@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readFile, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import test from "node:test";
-import { buildRequestIndex, discoverProjects } from "../dist/index.js";
+import { buildRequestIndex, discoverProjects, scanWorkspace } from "../dist/index.js";
 import { scanSource, writeSources } from "./fixtures/scan-source.mjs";
 
 function scan(cwd,...args) {
@@ -136,4 +136,17 @@ test("nested ignore rules keep generated test artifacts out of the snapshot with
   assert.deepEqual(graph.nodes.filter(n=>n.type==="file" && n.id.startsWith("file:tests/")).map(n=>n.id).sort(),[
     "file:tests/browser/kept.tmp.ts","file:tests/browser/nested/test-results/suite.ts","file:tests/integration/test-results/suite.ts",
   ]);
+});
+
+test("selection accepts an aliased workspace root and rejects redirected project folders",async()=>{
+  const temp=await mkdtemp(resolve(tmpdir(),"atlas-selection-"));
+  const directory=resolve(temp,"alias");
+  const root=resolve(temp,"workspace");
+  await writeSources(resolve(root,"inside"),{"src/app.ts":"export const app=1;"});
+  await symlink(root,directory,"junction");
+  const projects=await discoverProjects(directory);
+  const options={directory,projects,discovered:projects.length};
+  assert.equal((await scanWorkspace(options)).graph.workspace.projects[0].id,"inside");
+  await symlink(resolve(root,"inside"),resolve(root,"redirected"),"junction");
+  await assert.rejects(scanWorkspace({...options,projects:[{...projects[0],path:"redirected"}]}),/became a symlink/);
 });

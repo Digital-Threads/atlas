@@ -122,6 +122,19 @@ program.command("scan")
       if(inferred)console.log(russian?"Из них по коду, без проверки адреса при запуске ·":"Inferred from source, runtime address unverified ·",inferred);
       const review=links.filter(l=>l.status!=="external" && l.status!=="linked");
       if(review.length)console.log(russian?"Требуют проверки ·":"Needs review ·",review.length,russian?"→ Карта → Связи сервисов":"→ Map → Service links");
+      const grpc=review.filter(l=>l.protocol==="grpc" && l.status==="unresolved");
+      if(grpc.length) {
+        const counts=new Map<string,number>();
+        for(const link of grpc) {
+          const reason=link.reason==="unverified_rpc_address" ? (russian?"проверить адрес сервера":"verify server address") :
+            link.reason==="shared_sender" ? (russian?"несколько отправителей":"multiple senders") :
+            link.reason==="unknown_sender" ? (russian?"неизвестен отправитель":"unknown sender") :
+            link.review && !link.review.possibleEntries.length ? (russian?"нет совпадений в коде сервера":"no matching server code") :
+            (russian?"проверить привязку":"check binding");
+          counts.set(reason,(counts.get(reason)??0)+1);
+        }
+        console.log("gRPC · "+[...counts].map(([reason,n])=>reason+" "+n).join(" · "));
+      }
       const {localRules,proposals}=result.graph.workspace;
       if (localRules) console.log(".atlas/links.json ·",result.graph.workspace.environment,
         "·",localRules.bindings,"HTTP/RPC ·",localRules.channels,russian ? "каналов · пропущено" : "channels · skipped",localRules.skipped);
