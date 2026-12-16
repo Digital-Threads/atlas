@@ -1,24 +1,64 @@
 # Atlas
 
-Atlas is a local architecture intelligence engine for NestJS projects, developed by
-[Digital Threads](https://github.com/Digital-Threads). It scans source code, builds a
-typed graph of the application, highlights architectural risks, and provides a
-browser viewer and MCP tools for exploring the result.
+Follow a NestJS request from its controller to the service, database call or
+next API. Atlas reads local code and configuration and builds an interactive
+map you can open offline. You can start with a module, a route or a table
+without starting the backend.
 
-[Product guide](docs/PRODUCT.en.md) · [Как работает Atlas · руководство на русском с примерами и снимками экрана](docs/PRODUCT.md)
+[English walkthrough](docs/PRODUCT.en.md) · [Руководство на русском](docs/PRODUCT.md) · [Multiple projects](#scan-related-projects) · [CLI reference](#commands) · [MCP](#mcp-integration) · [GitHub](https://github.com/Digital-Threads/atlas#readme)
 
 ## Try it in a NestJS project
 
-From the project root, run these commands with Node.js 22.13 or newer.
+Use Node.js 22.13 or newer. Add `.atlas/` to your Git exclusions first.
+The local report includes source excerpts, paths and configuration names.
+From the root of your project, run
 
 ```bash
 npx --yes @dthreads/atlas@latest scan
 npx --yes @dthreads/atlas@latest open
 ```
 
-Start in **Overview**. Choose **Explore a module**, **Follow a request** or **Inspect a table** when available. Click a search example from your code, or paste a path such as `PATCH /api/users/42`. Select a step to inspect its source line. Open **Change impact** to find callers and tests. The viewer follows your browser language (Russian for `ru`, English otherwise). Switch with **EN** or **RU** in the header. The choice is saved locally when browser storage is available. Use `?lang=en` or `?lang=ru` before the URL fragment to override it. Generated reports include source excerpts, so keep the `.atlas/` directory private.
+Start in **Overview**. Try one of the search examples from your code.
 
-![Atlas request path with source evidence](https://raw.githubusercontent.com/Digital-Threads/atlas/75b62338f38dcd406c7d88ce6cbebcbf49f9e4e6/docs/roadmap/screenshots/request-1280.png)
+| What do you need to know? | First steps |
+| --- | --- |
+| Where does this feature live? | **Explore a module** → search by route or class → **Entry points**. |
+| What does a request do? | **Follow a request** → pick a route → select a step to see the file and line. |
+| What could break if I change this table? | **Inspect a table** → **Code** → open a reader or writer. Use **Change impact** to find callers and tests. |
+| Where does a service call go? | Scan from the common parent of the projects. Open **Map → Service connections** and check the client and receiver. |
+
+**Read the map as a set of possible paths.** A numbered step can be part of
+an alternative branch. A database write in the source can still roll back.
+Check the target environment before trusting an inferred service connection.
+Use [runtime evidence](#optional-runtime-evidence) to verify a particular test run.
+
+If the browser does not open, run `npx --yes @dthreads/atlas@latest serve`
+from the same directory and visit the printed local URL. After changing
+code or upgrading Atlas, repeat the scan and reload the page.
+
+The viewer follows your browser language (Russian for `ru`, English otherwise).
+Switch with **EN** or **RU** in the header. The choice is saved locally when
+browser storage is available. Use `?lang=en` or `?lang=ru` before the URL
+fragment to override it.
+
+![POST /api/users reaches a possible Prisma write in UsersService.create](https://raw.githubusercontent.com/Digital-Threads/atlas/d86ad9ccc614d4d006f44521183506a5dc6ede50/docs/guide/request-en.png)
+
+### Try the example above
+
+To reproduce the walkthrough with the [0.5.2 release](https://www.npmjs.com/package/@dthreads/atlas/v/0.5.2),
+scan the small NestJS sample from the same tag. You only need Git, Node.js
+and npm. The sample uses a database stub.
+
+```bash
+git clone --depth 1 --branch v0.5.2 https://github.com/Digital-Threads/atlas.git atlas-example
+cd atlas-example/tests/fixtures/nest-app
+npx --yes @dthreads/atlas@0.5.2 scan
+npx --yes @dthreads/atlas@0.5.2 open
+```
+
+Choose **Follow a request → POST /api/users → User**. Step 6 opens
+`src/users.service.ts` at line 12. Then select **Open table User → Read** to see
+the seven routes that may read the same table.
 
 ## What Atlas can show
 
@@ -56,7 +96,9 @@ Viewer dependency notices ship with each export in `viewer/THIRD-PARTY.txt`.
 
 ## Installation
 
-For repeated use, install the CLI globally.
+For repeated use, install the CLI globally. The remaining `atlas` examples
+assume this installation. To use npx, replace `atlas` with
+`npx --yes @dthreads/atlas@latest`. Use `atlas --version` to check your build.
 
 ```bash
 npm install --global @dthreads/atlas
@@ -71,9 +113,9 @@ npx @dthreads/atlas@latest --help
 For local development from this repository:
 
 ```bash
-git clone --branch v0.5.2 https://github.com/Digital-Threads/atlas.git
+git clone https://github.com/Digital-Threads/atlas.git
 cd atlas
-npm install
+npm ci
 npm run build:cli
 node dist/cli/index.js --help
 ```
@@ -109,7 +151,7 @@ In WSL, if `xdg-open` is unavailable or exits with an error, Atlas tries
 `atlas serve` with the same project or workspace options, keep the terminal
 open and paste the printed URL into your browser. Stop the server with Ctrl+C.
 
-In the development build, run `atlas scan` in a parent directory to choose
+Run `atlas scan` in a parent directory to choose
 which projects to include. Use an [explicit workspace](#scan-related-projects)
 to save the selection and specify destinations for calls between services.
 To inspect just one service, use its root for both `atlas scan --path ./my-service`
@@ -158,10 +200,10 @@ whenever you explicitly want a complete scan:
 atlas scan --path ../my-nest-app --no-cache
 ```
 
-The scanner respects rules from the project's root `.gitignore`. It also skips
-dependencies, generated output, caches, temporary directories, Git worktrees,
-symbolic links, and its own output directory. Nested `.gitignore` files are not
-currently evaluated separately.
+The scanner reads the root and nested `.gitignore` files. Nested rules apply
+inside their directory and cannot restore a path excluded by an ancestor.
+Atlas skips dependencies, common generated output and cache directories,
+temporary directories, `.worktrees/`, `worktrees/`, symbolic links and its own output.
 
 Each `--ignore` adds one gitignore-style exclusion relative to **each project
 root**. Quote globs so the shell leaves them intact. Negation is rejected.
@@ -295,10 +337,6 @@ requires an explicit choice. The MCP tool returns `candidates` in that case.
 Retry with the candidate's ID as `query`, or pass its `appId` with the original
 address. Controllers without a known application remain searchable. Their
 paths are marked partial when other applications have been identified.
-
-Atlas also checks nested .gitignore files while scanning a project. Rules
-are relative to their directory. Parent exclusions stay in force, so an
-ignored output directory cannot reintroduce itself through a child rule.
 
 #### From screen to data
 
@@ -678,11 +716,27 @@ your workspace includes multiple copies of the same application.
   owning application, server package and a unique local handler. The server
   may use a generated decorator or an explicit `@GrpcMethod`. For shared
   clients Atlas follows local calls back to the sending applications.
-  When several applications use the same client, each must register the
-  package once through `ClientsModule.register` with matching address keys
-  and the same supported URL expression. The result lists every sender.
-  Competing or conditional handlers still require review. Explicit
-  workspace bindings take precedence.
+  Verify the address in each deployment. Explicit workspace bindings take
+  precedence. In 0.5.2, check the client registration manually, especially
+  when using `ClientsModule.registerAsync`.
+- For Go, inspect literal method-qualified `net/http` registrations and
+  supported router groups. Hosting, outer prefixes, dynamic routes and
+  middleware may require manual verification.
+- Expand **Code review suggestions** in a request summary. Each suggestion
+  points to the relevant steps. Verify branch conditions and observed calls
+  before changing queries, timeouts or message delivery.
+
+#### Additional connection checks after 0.5.2
+
+These checks require a build newer than npm 0.5.2. Rerun the scan with
+that build to update an existing report.
+
+- Atlas checks named NestJS clients declared with `ClientsModule.register`
+  or `registerAsync`. It can inspect a factory returning one options object.
+  A conflicting package or an unresolved factory blocks an automatic match
+  for that registration. For shared clients, each sending application must
+  register the package once with matching address keys and a supported URL
+  expression. Competing or conditional handlers still require review.
 - Search **Service connections** for a key such as `BOOKS_GRPC_URL`.
   **gRPC client configuration** shows the application, source file and
   line. Atlas recognizes direct environment keys and selected class-based
@@ -701,12 +755,6 @@ your workspace includes multiple copies of the same application.
   versions. Atlas also compares the installed `.proto` files declaring
   the operation. A difference may be a comment or another service in
   that file. Equal files do not establish import or runtime compatibility.
-- For Go, inspect literal method-qualified `net/http` registrations and
-  supported router groups. Hosting, outer prefixes, dynamic routes and
-  middleware may require manual verification.
-- Expand **Code review suggestions** in a request summary. Each suggestion
-  points to the relevant steps. Verify branch conditions and observed calls
-  before changing queries, timeouts or message delivery.
 
 ### Message channels
 
@@ -916,10 +964,10 @@ The NestJS adapter currently detects:
   tests, too many external APIs, circular imports, large controllers, direct
   controller database access, and routes with no detected service flow.
 
-Static analysis has limits. Runtime-generated providers, reflection, and indirect
-calls may not always be resolved from source alone. Every inferred graph item
-includes its source and confidence. Optional runtime evidence can confirm important
-paths without replacing or hiding the static evidence.
+Static analysis has limits. Runtime-generated providers, reflection, indirect
+calls, missing dependencies and different service revisions can leave gaps.
+Inspect the available source locations and confidence indicators. Optional
+runtime evidence can confirm observed calls alongside the static analysis.
 
 ## Optional runtime evidence
 
@@ -1191,7 +1239,7 @@ values are absent from the generated configuration summaries and logs. The perfo
 files, 100 controllers, 300 services, and 1,000 routes; it also checks warm-scan
 reuse, indexed graph and path queries, viewport culling, and bounded animation.
 
-The detailed MVP requirements and their automated evidence are listed in
+The original 0.1 MVP requirements and their automated evidence are listed in
 [`docs/PRD-COMPLIANCE.md`](docs/PRD-COMPLIANCE.md).
 
 ## Privacy and security
