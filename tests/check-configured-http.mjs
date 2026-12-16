@@ -2,10 +2,12 @@ import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { scanWorkspace } from "../dist/index.js";
+import { checkCallEvidence } from "./check-call-evidence.mjs";
 import { serviceHttp } from "./fixtures/service-http.mjs";
 import { configuredHttp } from "./fixtures/configured-http.mjs";
 
 export async function checkConfiguredHttp(browser) {
+  await checkCallEvidence(browser);
   await checkCallback(browser);
   const {dir,workspace}=await configuredHttp();
   const explicit=await scanWorkspace({workspace});

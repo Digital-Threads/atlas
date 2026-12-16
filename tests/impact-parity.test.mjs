@@ -19,7 +19,7 @@ test("A44 · consumer IDs, evidence, tests and limits match across offline catal
   const client=new Client({name:"atlas-parity",version:"1"});
   await client.connect(new StdioClientTransport({command:process.execPath,args:[cli,"mcp",...args],stderr:"pipe"}));
   const check=async(id,options={})=>{
-    const argv=[cli,"impact",...args,"--id",id,...Object.entries(options).flatMap(([key,v])=>["--"+key,String(v)])];
+    const argv=[cli,"impact",...args,"--id",id,...Object.entries(options).flatMap(([key,v])=>key==="allEntries" ? ["--all-entries"] : ["--"+key,String(v)])];
     const run=(...extra)=>execFileSync(process.execPath,[...argv,...extra],{encoding:"utf8",stdio:"pipe"});
     const json=JSON.parse(run());
     const fromViewer=getImpact(catalog,id,options);
@@ -34,6 +34,10 @@ test("A44 · consumer IDs, evidence, tests and limits match across offline catal
   };
   try{
     const field=graph.nodes.find(n=>n.type==="rpc_field" && n.label===expected.R36.field).id;
+    const entries=await check("storage::table:User",{allEntries:true,depth:1,limit:1});
+    assert.equal(entries.allEntries,true);
+    assert.ok(entries.paths.length>0);
+    assert.ok(!entries.warnings.includes("depth") && !entries.warnings.includes("limit"));
     const all=await check(field);
     const one=await check(field,{project:"gateway"});
     assert.equal(one.paths.length,8);

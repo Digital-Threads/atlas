@@ -15,7 +15,11 @@ export function detectRisks(graph: ArchitectureGraph): ArchitectureRisk[] {
         if (edge.type !== "calls") continue;
         const target = nodes.get(edge.to);
         const targetOwner = owners.get(edge.to);
-        if (target?.type === "service" || (targetOwner && nodes.get(targetOwner)?.type === "service")) return true;
+        const dependency=targetOwner ? nodes.get(targetOwner) : target;
+        if (dependency && dependency.source!=="heuristic" &&
+            (["service","use_case"].includes(dependency.type) ||
+             (dependency.type==="provider" && dependency.metadata?.providerStrategy==="useFactory" &&
+              target?.file?.includes("/application/") && target.source==="ast"))) return true;
         if (owner && owner === targetOwner) pending.add(edge.to);
       }
     }
@@ -29,7 +33,7 @@ export function detectRisks(graph: ArchitectureGraph): ArchitectureRisk[] {
       (op.type === "reads" || op.type === "writes") && op.metadata?.orm === edge.metadata?.orm);
   }
 
-  for (const service of graph.nodes.filter((node) => node.type === "service")) {
+  for (const service of graph.nodes.filter((node) => node.type === "service" && node.source !== "heuristic")) {
     const edges = outgoing.get(service.id) ?? [];
     const parameters = Array.isArray(service.metadata?.injectedParameters) ? service.metadata.injectedParameters
       : [...new Set(edges.filter(e => e.type === "injects").map(e => e.metadata?.parameter ?? e.to))];
@@ -42,7 +46,7 @@ export function detectRisks(graph: ArchitectureGraph): ArchitectureRisk[] {
       risks.push(risk("missing-service-test", "medium", `${service.label} has no detected test`, "No *.spec.ts or *.test.ts import was linked to this service.", "Add focused unit tests for the service's public behavior.", service));
     }
     const apiCount = new Set(walkTargets(service.id, outgoing, new Set(["has_method", "connects_to"]), 2)
-      .filter((id) => nodes.get(id)?.type === "external_api")).size;
+      .filter((id) => nodes.get(id)?.type === "external_api" && !nodes.get(id)?.metadata?.httpBoundary)).size;
     if (apiCount > 3) {
       risks.push(risk("too-many-external-apis", "high", `${service.label} connects to ${apiCount} external APIs`, "The service coordinates many remote systems and has a wide failure surface.", "Move integrations behind dedicated adapters and define timeout/fallback policies.", service, apiCount));
     }

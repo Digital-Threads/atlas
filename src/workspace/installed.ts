@@ -1,5 +1,5 @@
 import type { Excluded } from "../scanner/exclusions.js";
-import { lstat, readFile } from "node:fs/promises";
+import { lstat, readFile, readlink } from "node:fs/promises";
 import { resolve } from "node:path";
 import { GraphBuilder } from "../core/graph.js";
 import type { GraphNode } from "../core/types.js";
@@ -28,16 +28,19 @@ export async function installedPackage(root:string, name:string, excluded: Exclu
   try {
     const pkg=JSON.parse(content);
     if (pkg.name!==name || typeof pkg.version!=="string" || !/^[\w.+-]+$/.test(pkg.version)) return;
-    return {version:pkg.version as string, main:typeof pkg.main==='string' ? pkg.main : undefined, read};
+    return {version:pkg.version as string, exports:pkg.exports as unknown, main:typeof pkg.main==='string' ? pkg.main : undefined, read};
   } catch { return; }
 }
 
 type Installed = { version:string; operations:GraphNode[]; files:Set<string> };
 export type ClientSchemas = Map<string,Installed>;
 
-export async function readClientSchemas(builder:GraphBuilder, check:WorkspaceCheck, excluded: Excluded) {
+export async function readClientSchemas(builder:GraphBuilder, check:WorkspaceCheck, excluded: Excluded,
+  discover: {consumer:string;provider:string}[] = []) {
   const schemas:ClientSchemas=new Map();
-  for (const binding of check.bindings) {
+  for (const binding of [...check.bindings,...discover.map(row=>({
+    protocol:"grpc",definitions:row.provider,from:row.consumer
+  }))]) {
     if (binding.protocol!=="grpc" || !binding.definitions) continue;
     const source=binding.from.split("/")[0];
     const key=source+"/"+binding.definitions;
@@ -61,4 +64,19 @@ export async function readClientSchemas(builder:GraphBuilder, check:WorkspaceChe
     schemas.set(key,{version:installed.version,operations:[...local.nodes.values()].filter(n=>n.type==="rpc_contract"),files});
   }
   return schemas;
+}
+
+// A linked development dependency may point at another selected member.
+// Compare the link text only. Source reads still use that member's file list.
+export async function pointsToMember(root:string,name:string,target:string,excluded:Excluded){
+  if(!/^(?:@[\w.-]+\/)?[\w-][\w.-]*$/.test(name))return false;
+  const parts=["node_modules",...name.split("/")];
+  if(excluded(parts.join("/")+"/package.json"))return false;
+  let path=root;
+  for(const directory of parts.slice(0,-1)){
+    path=resolve(path,directory);
+    if(!(await lstat(path).catch(()=>undefined))?.isDirectory())return false;
+  }
+  const link=await readlink(resolve(path,parts.at(-1)!)).catch(()=>undefined);
+  return !!link && resolve(path,link)===target;
 }

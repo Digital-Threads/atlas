@@ -1,7 +1,11 @@
+import { grpcJsHandlers } from "./adapters/grpc-js.js";
+import { goRoutes } from "./adapters/go.js";
 import { createHash } from "node:crypto";
 import { composeWorkspace, type WorkspaceOptions, type SelectionOptions } from "./workspace/scan.js";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, relative, resolve } from "node:path";
+import { scanApiDeclarations } from "./adapters/api-declarations.js";
+import { scanClient } from "./adapters/client.js";
 import { NestAdapter } from "./adapters/nest-adapter.js";
 import { payloadCollections } from "./adapters/payload.js";
 import { parseProto } from "./adapters/proto.js";
@@ -18,6 +22,7 @@ import { fingerprintFiles, scanFiles } from "./scanner/file-scanner.js";
 import { mergeRuntimeEvidence, readRuntimeEvents } from "./runtime/merge.js";
 
 export * from "./core/types.js";
+export * from "./core/client.js";
 export { querySearch } from "./core/search.js";
 export { queryInventory, type InventoryOptions } from "./core/inventory.js";
 export * from "./core/request-flow.js";
@@ -47,11 +52,12 @@ export { getBrowserLaunch, openBrowser } from "./server/open-browser.js";
 export { serveViewer } from "./server/viewer-server.js";
 export { scanFiles } from "./scanner/file-scanner.js";
 export { mergeRuntimeEvidence, readRuntimeEvents } from "./runtime/merge.js";
+export { attachNestRuntime, type NestTraceOptions } from "./runtime/nest.js";
 export { createNestRuntimeInterceptor, RuntimeTracer } from "./runtime/tracer.js";
-export type { RuntimeTracerOptions } from "./runtime/tracer.js";
+export type { RuntimeTracerOptions, RuntimeSpan } from "./runtime/tracer.js";
 export type { FileScanOptions, FileScanResult } from "./scanner/file-scanner.js";
 
-const ANALYSIS_CACHE_VERSION = 47;
+const ANALYSIS_CACHE_VERSION = 78;
 
 export async function scanProject(options: ScanOptions): Promise<ScanResult> {
   if (!(await stat(options.projectPath)).isDirectory()) throw new Error("Expected a project directory");
@@ -91,6 +97,9 @@ async function scanMember(options: ScanOptions & {grpcConstants?:GrpcConstant[]}
         stage: "detect_stack",
         message: nest
           ? `NestJS detected with confidence ${nest.confidence}`
+          : stacks.some(stack=>stack.name==="go") ? "Checking HTTP route registrations in Go..."
+          : stacks.some(stack=>stack.name==="grpc-js") ? "Checking gRPC handler factories..."
+          : fileScan.files.some(f=>/^\.[jt]sx$/.test(f.extension)) ? "Checking client components and requests..."
           : "No supported framework detected. Generating a basic project graph.",
       });
     }
@@ -166,6 +175,15 @@ async function scanMember(options: ScanOptions & {grpcConstants?:GrpcConstant[]}
   const packages=new Set(["dependencies","devDependencies","peerDependencies","optionalDependencies"].flatMap(field=>
     Object.keys(packageJson?.[field] ?? {})));
   const adapterContext = { projectRoot, packages, grpcConstants:options.grpcConstants, files: fileScan.files, detectedStacks, readFile: readScannedFile, debug: options.debug };
+  await grpcJsHandlers(adapterContext,builder);
+  await goRoutes(adapterContext,builder);
+  const clientUnits=await scanClient(adapterContext);
+  const apiDeclarations=await scanApiDeclarations(adapterContext);
+  if(clientUnits.length || apiDeclarations.length) {
+    const root=builder.nodes.get("project:root")!;
+    builder.addNode({...root,metadata:{...root.metadata,
+      ...(clientUnits.length?{clientUnits}:{}),...(apiDeclarations.length?{apiDeclarations}:{})}});
+  }
   const collections=await payloadCollections(adapterContext);
   if(collections.length) {
     const root=builder.nodes.get("project:root")!;
@@ -318,8 +336,9 @@ function addFileHierarchy(builder: GraphBuilder, projectRoot: string, files: str
 }
 
 function languageFor(extension: string): string {
-  if (extension === ".ts") return "typescript";
-  if (extension === ".js") return "javascript";
+  if (extension === ".go") return "go";
+  if (extension === ".ts" || extension === ".tsx") return "typescript";
+  if (extension === ".jsx" || extension === ".js") return "javascript";
   if (extension === ".json") return "json";
   if (extension === ".prisma") return "prisma";
   return "config";
@@ -350,3 +369,5 @@ async function loadCachedAnalysis(
     return null;
   }
 }
+
+export { requestAdvice, type RequestAdvice } from "./core/request-advice.js";

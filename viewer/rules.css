@@ -1,0 +1,14 @@
+.rules-filters {display:flex;flex-wrap:wrap;gap:6px;margin-block:10px}
+.rules-filters .btn {padding:6px 9px;font-size:12px;min-height:38px;white-space:normal}
+.rules-filters .btn[aria-pressed=true] {background:var(--active);border-color:var(--accent);color:var(--accent)}
+.rule-evidence {font-size:13px;border:1px solid var(--line);border-radius:var(--button-radius);background:var(--canvas);padding:10px;margin-bottom:10px;overflow-wrap:anywhere}
+.rule-evidence .btn {display:block;width:100%;padding:7px 6px;min-height:44px;text-align:left;overflow-wrap:anywhere;white-space:normal}
+.rule-evidence small {font-size:12px;color:var(--accent)}
+.rule-evidence code {display:block;font:12px/1.55 var(--mono,monospace);white-space:pre-wrap;overflow-wrap:anywhere}
+.code-rules .search-box {min-width:0;width:100%}
+.code-rules .search-box input {min-width:0}
+.contract-candidates {border-left:3px solid var(--inference);padding-left:12px;margin:12px 0}
+.contract-candidates .btn {width:100%;display:block;text-align:left;white-space:normal;overflow-wrap:anywhere;min-height:44px}
+.contract-candidates small {display:block;font-size:12px}
+.rule-guard {border-left:2px solid var(--line);margin:4px 0;padding-left:4px}
+.rule-evidence .prior-checks summary {min-height:44px;font-size:13px;font-weight:500;cursor:pointer}

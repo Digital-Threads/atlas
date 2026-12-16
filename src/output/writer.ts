@@ -1,3 +1,4 @@
+import { catalogEdgeId } from "../core/catalog-id.js";
 import { gzipSync } from "node:zlib";
 import { createHash } from "node:crypto";
 import { hasProjectPreviews, previewFiles, writePreviews } from "./methods.js";
@@ -78,7 +79,22 @@ async function writeViewer(viewer: string, graph: ArchitectureGraph) {
   // Keep the plain projection readable by older tools. Overwrite any previous
   // compact copy even if the new export has shrunk below the threshold.
   const packed=catalog.length>=4*1024*1024;
-  const compact=packed ? 'document.currentScript.packed="'+gzipSync(catalog,{level:3}).toString("base64")+'";\n' :
+  // Intern repeated endpoints only in the compressed representation.
+  // Keep all edge IDs and the portable, uncompressed catalog unchanged.
+  function indexedCatalog() {
+    const positions=new Map(objects.nodes.map((node,i)=>[node.id,i]));
+    const baseId=catalogEdgeId(objects.nodes);
+    const edges=objects.edges.map(edge=>{
+      const from=positions.get(edge.from);
+      const to=positions.get(edge.to);
+      if (from===undefined || to===undefined) return edge;
+      const base=baseId(from,to,edge.type);
+      const id=base && edge.id===base ? 0 : base && edge.id===base+edge.type ? 1 : edge.id;
+      return {...edge,from,to,id};
+    });
+    return JSON.stringify({...objects,edges,indexedEndpoints:true});
+  }
+  const compact=packed ? 'document.currentScript.packed="'+gzipSync(indexedCatalog(),{level:3}).toString("base64")+'";\n' :
     "/* Small catalog. Use catalog-data.js. */\n";
   const writes = await Promise.allSettled([
     writeFile(resolve(viewer,"catalog-fast.js"),compact),

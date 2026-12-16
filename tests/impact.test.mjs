@@ -40,3 +40,41 @@ test("alternative routes remain explainable and a cycle or depth limit is visibl
   assert.deepEqual(result.warnings, ["cycle"]);
   assert.deepEqual(getImpact(index, "d", { depth: 1 }).warnings, ["depth"]);
 });
+
+test("many reads and repeated paths cannot hide a deeper write entrance", () => {
+  for (const reverse of [false,true]) {
+    const builder=new GraphBuilder();
+    const add=(id,type="method")=>builder.addNode({id,label:id,type});
+    const edge=(from,to,type="calls")=>builder.addEdge({from,to,type});
+    add("Stock","table");
+    add("GET /stock","route");
+    add("POST /stock","route");
+    add("list");
+    edge("GET /stock","list","handles");
+    const readers=()=>{
+      for(let i=0;i<250;i++) {
+        const name="read"+i;
+        add(name);
+        edge("list",name);
+        edge(name,"Stock","reads");
+      }
+    };
+    if (!reverse) readers();
+    for(const id of ["start","reserve","commit","save"])add(id);
+    edge("POST /stock","start","handles");
+    edge("start","reserve");
+    edge("reserve","commit");
+    edge("commit","save");
+    edge("save","Stock","writes");
+    if (reverse) readers();
+    const index=indexCatalog(buildCatalog(builder.toGraph({name:"sample",root:".",createdAt:"",detectedStacks:[]})));
+    for (const limit of [2,200]) {
+      const result=getImpact(index,"Stock",{limit});
+      assert.ok(result.warnings.includes("limit"));
+      assert.equal(result.paths.length,limit);
+      assert.ok(result.paths.some(p=>p.source.id==="GET /stock" && p.kind==="read"));
+      assert.deepEqual(result.paths.find(p=>p.source.id==="POST /stock" && p.kind==="write")?.path,
+        ["POST /stock","start","reserve","commit","save","Stock"]);
+    }
+  }
+});

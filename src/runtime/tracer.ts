@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { appendFile, mkdir } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { edgeKey } from "../core/edge-key.js";
@@ -8,10 +9,17 @@ export interface RuntimeTracerOptions {
   flushIntervalMs?: number;
 }
 
+type TraceEdge=Pick<RuntimeTraceEvent,"from"|"to"|"type"|"label"|"workspaceRevision"|"metadata">;
+
+export interface RuntimeSpan {
+  child(edge:Pick<TraceEdge,"to"|"type"|"label">):RuntimeSpan;
+}
+
 export class RuntimeTracer {
   private readonly outputPath: string;
   private readonly flushIntervalMs: number;
   private readonly pending = new Map<string, RuntimeTraceEvent>();
+  private sequence=0;
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(options: RuntimeTracerOptions = {}) {
@@ -21,7 +29,9 @@ export class RuntimeTracer {
 
   record(event: RuntimeTraceEvent): void {
     if (!event.from || !event.to || !event.type) return;
-    const key = JSON.stringify([event.schemaVersion ?? 1, event.workspaceRevision, edgeKey(event)]);
+    // Preserve each span individually, including duplicates that the importer
+    // must reject. Only uncorrelated counters may be combined here.
+    const key = event.span ? "span:"+(this.sequence++) : JSON.stringify([event.schemaVersion ?? 1, event.workspaceRevision, edgeKey(event)]);
     const current = this.pending.get(key);
     this.pending.set(key, {
       ...current,
@@ -32,6 +42,19 @@ export class RuntimeTracer {
       metadata: { ...current?.metadata, ...event.metadata },
     });
     this.scheduleFlush();
+  }
+
+  // Call once per request. A child is recorded only when the application
+  // actually enters it. Sibling callbacks never inherit each other's IDs.
+  startTrace(snapshot:string,root:TraceEdge):RuntimeSpan {
+    const traceId=randomUUID();
+    const visit=(edge:TraceEdge,parentId?:string):RuntimeSpan=>{
+      const id=randomUUID();
+      this.record({...edge,span:{traceId,id,parentId,snapshot}});
+      return {child:next=>visit({type:next.type,to:next.to,label:next.label,
+        from:edge.to,workspaceRevision:root.workspaceRevision},id)};
+    };
+    return visit(root);
   }
 
   edge(from: string, to: string, type: GraphEdgeType, metadata?: Record<string, unknown>): void {

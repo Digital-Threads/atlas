@@ -27,6 +27,7 @@ export async function startMcpServer(projectPath: string, outputPath = ".atlas")
   server.registerTool("atlas_get_impact", {
     description: "Trace affected consumers, alternative paths and related tests for an exact node ID.",
     inputSchema: { id: z.string().min(1), project: z.string().optional(),
+      allEntries:z.boolean().optional().describe("One proof per reachable entry and impact kind. Ignores depth and limit."),
       depth: z.number().int().min(1).max(32).optional(), limit: z.number().int().min(1).max(1000).optional() },
   }, async ({ id, ...options }) => {
     catalog ??= indexCatalog(buildCatalog(graph));

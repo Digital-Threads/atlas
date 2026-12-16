@@ -48,9 +48,48 @@ In **Data and calls**, expand a table and choose an entry point. **Compare paths
 
 Open **Transaction boundaries in code** when available. Inspect the condition and any exits before the write. A wrapper may contain the actual `commit` and `rollback` calls. Atlas links to those lines when it can follow the callback parameter and transaction object. Confirm the outcome with runtime evidence.
 
+If a method sends an HTTP request and the service map has no receiver, open **Overview → HTTP calls without a known destination**. Atlas recognized the client but could not resolve the address or request options. The count represents call sites. Several calls may reach the same service. Select a row to open the caller and check how it builds the URL. Atlas hides this section when there are no such calls.
+
+In **Overview**, expand **Kafka publish sites** to open a call in the source. One publish site can have several subscribers. Other topics may have no known receiver. The count of publish sites can therefore differ from the count of links with a handler. Choose the project on the map, then the topic. The details show sender and receiver methods when available. Confirm delivery separately with runtime evidence.
+
 On the map, open a service call and inspect **What to check**. Verify the caller, client key, address suffix and matching operations. A matching operation is a hint until the receiver is verified. Check the environment and use `target` for a local service or `external` for an outside API.
 
 Save the reports in separate directories. Run `atlas workspace compare .atlas .atlas/review` with your own output paths to inspect new, removed and changed service links. Check whether the scans included the same projects before attributing a difference to the binding.
+
+### Which address did the client build?
+
+In **Overview**, select **Path mismatch**. A single case opens on the map.
+Compare the final URL with the registered route, open the sender's source
+and use **Back to connection**. Choose **Compare with receiver code** to
+inspect the route declaration. Check any gateway rewrites. The comparison
+does not add an edge to the other route. A shared client can have a
+[project-wide external domain](../README.md#scan-related-projects)
+even if its complete URL is only available at runtime.
+
+### How can I confirm a service without writing YAML?
+
+Open **Overview → Review suggested rules** when suggestions are available.
+Check each call in the group against its destination and environment. In
+the scan directory, run `atlas workspace setup`, enter the verified numbers,
+then run `atlas scan` again. Press Enter to skip. Future scans reuse the
+[local rules](../README.md#review-suggested-links-without-writing-yaml)
+for the selected projects.
+
+### Did the branch run?
+
+Open the request summary. **From code** means a step has no exact observation
+in this report. After [importing a local test](../README.md#did-one-request-reach-this-step),
+**Traced from entry** identifies a chain of calls in one request. **Individual
+call only** identifies a call that cannot be traced back to this entry.
+Sibling branches may have run in different requests. Verify the response and
+the transaction outcome separately.
+
+For an HTTP controller, open the recording instructions in the request
+summary. [Attach Atlas to your NestJS test](../README.md#trace-a-nestjs-http-test)
+before starting the application. After importing the log, select
+**Overview → Requests from the test run**. Two controller entries with a
+single repository call might mean a cache hit. Check the condition in the
+source and the test result.
 
 ## Start from a table or a background job
 

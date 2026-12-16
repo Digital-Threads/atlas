@@ -214,6 +214,12 @@ export function scheduleSummary(facts: OperationFacts, locale: "en" | "ru" = "ru
   if (expression==="CronExpression.EVERY_HOUR") return (locale==="en" ? "Every hour" : "Каждый час");
   if (expression==="CronExpression.EVERY_MINUTE") return (locale==="en" ? "Every minute" : "Каждую минуту");
   const parts=expression.trim().split(/\s+/);
+  if(parts.length===6 && parts.slice(1).every(p=>p==="*")) {
+    if(parts[0]==="*" || parts[0]==="*/1")return locale==="en" ? "Every second" : "Каждую секунду";
+    const seconds=parts[0].match(/^\*\/(2|3|4|5|6|10|12|15|20|30)$/)?.[1];
+    if(seconds)return locale==="en" ? "Every "+seconds+" seconds" :
+      "Каждые "+seconds+(Number(seconds)<5 ? " секунды" : " секунд");
+  }
   if (parts.length===6 && parts[0]==="0") parts.shift();
   if (parts.length!==5) return;
   const [minute,hour,day,month,weekday]=parts;

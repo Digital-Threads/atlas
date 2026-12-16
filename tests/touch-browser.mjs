@@ -104,6 +104,15 @@ try{
       await page.locator(".db-panel h2").filter({hasText:"profiles"}).waitFor();
       await check("Selected table");
       await shot("schema");
+      if(width>=768) {
+        const status=page.locator(".db-screen > [role=status]");
+        const selected=await status.textContent();
+        await page.setViewportSize({width:height,height:width});
+        await check("Schema rotation");
+        assert.equal(await status.textContent(),selected);
+        await page.locator(".db-panel h2").filter({hasText:"profiles"}).waitFor();
+        await page.setViewportSize({width,height});
+      }
       await page.goBack();
       await page.waitForFunction(()=>!location.hash.includes("table%3Aprofiles"));
       assert.deepEqual(errors,[]);

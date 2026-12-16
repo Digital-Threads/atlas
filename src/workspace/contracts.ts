@@ -1,5 +1,6 @@
+import type { ClientUnit } from "../core/client.js";
 import type { Excluded } from "../scanner/exclusions.js";
-import { installedPackage } from "./installed.js";
+import { installedPackage, pointsToMember } from "./installed.js";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
@@ -8,12 +9,13 @@ import { contractOperation } from "../adapters/nest-operations.js";
 import type { GraphBuilder } from "../core/graph.js";
 import type { WorkspaceSnapshot } from "../core/types.js";
 import type { WorkspaceCheck } from "./check.js";
+import type { WorkspaceLocks } from "./locks.js";
 
-export type WorkspaceLocks = Map<string, Record<string, { version?: string }>>;
 interface Reference { package: string; path: string[]; prefix: string; base: string }
 
 export async function linkPackages(builder: GraphBuilder, check: WorkspaceCheck, locks: WorkspaceLocks, snapshot: WorkspaceSnapshot, excluded: Excluded) {
   const nodes = [...builder.nodes.values()];
+  const replacements=new Map<string,string>();
   const packages = new Map<string, { name: string; main?: string; dependencies?: Record<string,string> }>();
   for (const p of check.projects) {
     if (!builder.hasNode(p.id + "::file:package.json")) continue;
@@ -31,21 +33,38 @@ export async function linkPackages(builder: GraphBuilder, check: WorkspaceCheck,
     for (const [consumer, project] of packages) {
       const requested = project.dependencies?.[pkg.name];
       if (typeof requested !== "string" || consumer === provider) continue;
-      const lock = locks.get(consumer)?.["node_modules/" + pkg.name]?.version;
+      const resolution = locks.get(consumer)?.["node_modules/" + pkg.name];
+      const lock = resolution?.version;
       const installed = lock && /^[\w.+-]+$/.test(lock) ? lock : undefined;
       const version = member.version;
       const pinned = /^\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(requested) ? requested : undefined;
       const local = await installedPackage(check.projects.find(p=>p.id===consumer)!.root,pkg.name,excluded);
       const compared = local?.version ?? installed ?? pinned;
-      const conflict = new Set([pinned,installed,local?.version].filter(Boolean)).size>1;
+      const conflict = resolution?.conflict || !!(resolution?.staleNpm && local?.version!==installed) ||
+        new Set([pinned,installed,local?.version].filter(Boolean)).size>1;
       const status = conflict ? "conflict" : !compared || candidates.length !== 1 ? "unknown" : compared === version ? "match" : "mismatch";
       const row: WorkspaceSnapshot["packages"][number] = { consumer, provider, name: pkg.name,
         requested: /^[\w.~*^+-]+$/.test(requested) ? requested : "unknown",
-        version, installed, packageVersion:local?.version, status, candidates: 0, resolved: 0 };
+        version, installed, lockfile:resolution?.bun?"bun.lock":undefined, staleNpm:resolution?.staleNpm, packageVersion:local?.version, status, candidates: 0, resolved: 0 };
       snapshot.packages.push(row);
       const operations=refs.filter(n => n.metadata?.projectId === consumer);
-      const actual=operations.length && local ? await readContracts(provider,member.root,local.main,builder,local.read) : undefined;
+      const clients=builder.nodes.get(consumer+"::project:root")?.metadata?.clientUnits as ClientUnit[]|undefined;
+      const calls=clients?.flatMap(unit=>unit.contractCalls?.filter(c=>c.package===pkg.name).map(site=>({site,unit}))??[])??[];
+      const actual=(operations.length || calls.length) && local ? await readContracts(provider,member.root,local.main,builder,local.read) : undefined;
       if (actual) row.fingerprint=actual.fingerprint;
+      if(calls.length && candidates.length===1 && !conflict){
+        const linked=!local && await pointsToMember(check.projects.find(p=>p.id===consumer)!.root,pkg.name,member.root,excluded);
+        if(linked)row.fingerprint="member:"+member.id;
+        const source=actual?.entry ? actual : linked || status==="match" ? loaded ??= await readContracts(provider,member.root,pkg.main,builder) : undefined;
+        if(source?.entry)for(const {unit,site} of calls){
+          const op=contractOperation(source.entry,source.files,site.path);
+          if(!op || !op.path.startsWith("/"))continue;
+          unit.requests.push({source:"http",via:site.via,label:op.method+" "+op.path,line:site.line,
+            contract:{package:pkg.name,version:actual?.entry?local?.version:version,path:site.path,
+              linked:linked||undefined,requested:linked?row.requested:undefined,wrapped:site.wrapped||undefined,
+              file:(actual?.entry?consumer+"/node_modules/"+pkg.name:provider)+"/"+op.source.file,line:op.source.startLine}});
+        }
+      }
       for (const node of operations) {
         const meta = node.metadata!;
         const ref = meta.contractRef as Reference;
@@ -73,18 +92,26 @@ export async function linkPackages(builder: GraphBuilder, check: WorkspaceCheck,
         }
         builder.addNode({ ...node, id, name: label, label, type: "route", metadata: { ...meta, localId,
           addressUnknown: false, path: address, method: operation.method, httpMethod: operation.method, contractSource } });
-        for (const [key, edge] of builder.edges) {
-          if (edge.from !== node.id && edge.to !== node.id) continue;
-          builder.edges.delete(key);
-          builder.addEdge({ ...edge, id: undefined, from: edge.from === node.id ? id : edge.from, to: edge.to === node.id ? id : edge.to });
-        }
+        replacements.set(node.id,id);
         builder.nodes.delete(node.id);
         if (!useLocal) builder.addEdge({ from: id, type: "references", to: provider + "::file:" + operation.source.file, source: "config" });
         row.resolved++;
       }
     }
   }
-  for (const p of snapshot.projects) p.routes = [...builder.nodes.values()].filter(n => n.type === "route" && n.metadata?.projectId === p.id).length;
+  // Rewrite an edge once even when both endpoints have new identities.
+  if(replacements.size)for(const [key,edge] of builder.edges){
+    const from=replacements.get(edge.from),to=replacements.get(edge.to);
+    if(!from && !to)continue;
+    builder.edges.delete(key);
+    builder.addEdge({...edge,id:undefined,from:from??edge.from,to:to??edge.to});
+  }
+  const counts=new Map<string,number>();
+  for(const node of builder.nodes.values())if(node.type==="route"){
+    const id=String(node.metadata?.projectId);
+    counts.set(id,(counts.get(id)??0)+1);
+  }
+  for(const p of snapshot.projects)p.routes=counts.get(p.id)??0;
 }
 
 async function readContracts(provider: string, root: string, main: string | undefined, builder: GraphBuilder,

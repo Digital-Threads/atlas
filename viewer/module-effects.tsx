@@ -107,7 +107,7 @@ export function ModuleEffects({catalog,index,entries,owners,page,change,open,vis
             {uses.map(({entry,hit},i)=><Button className="lib-row" key={i} onClick={()=>open(entry.item.id,entry.method.id,hit.via)}>
               <span><strong>{entry.item.label}</strong>
                 <small>{entry.item.grpc ? "gRPC" : kinds[entry.item.type]} · {entry.method.label}{entry.item.app && " · "+entry.item.app}</small>
-                <small>{hit.action.operation ?? catalog.nodes.get(hit.owner)?.label} · L{hit.action.site.startLine}</small>
+                <small>{[catalog.nodes.get(hit.owner)?.label,hit.action.operation,"L"+hit.action.site.startLine].filter(Boolean).join(" · ")}</small>
                 {(entry.conditional || hit.branch || hit.conditional) && <small className="entry-condition">
                   {[entry.conditional && msg("Подключается по условию"),hit.branch==="callback" && msg("Внутри callback"),
                     hit.branch==="catch" && msg("При ошибке"),hit.conditional && msg("По условию")].filter(Boolean).join(" · ")}

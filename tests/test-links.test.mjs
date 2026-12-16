@@ -42,3 +42,28 @@ it("reads once more", () => new ClassUnderTest().read());`,
   assert.equal(none.tests.length,0);
   assert.ok(none.checks.length);
 });
+
+test("an overflowing type lookup omits only that call and does not infer a target from its spelling",async t=>{
+  const {Identifier}=await import("ts-morph");
+  const original=Identifier.prototype.getSymbol;
+  let lookups=0;
+  t.mock.method(Identifier.prototype,"getSymbol",function(...args){
+    if(this.getSourceFile().getBaseName()==="deep.spec.ts"){
+      if(this.getText()==="assertValue")throw new Error("Unrelated assertion should not be resolved");
+      if(this.getText()==="save" && this.getStartLineNumber()===3){
+        lookups++;
+        throw new RangeError("Maximum call stack size exceeded");
+      }
+    }
+    return original.apply(this,args);
+  });
+  const {graph}=await scanSource({
+    "src/store.ts":"@Injectable() export class StoreService { read(){} save(){} }",
+    "src/deep.spec.ts":'import {StoreService} from "./store";\nconst svc = new StoreService();\nsvc.save();\nexpect(svc).assertValue();\nsvc.read();'
+  });
+  assert.equal(lookups,1);
+  const testNode=graph.nodes.find(n=>n.type==="test");
+  assert.deepEqual(testNode.metadata.unresolvedTestLines,[3]);
+  const calls=graph.edges.filter(e=>e.from===testNode.id && e.type==="tests" && e.to.startsWith("method:"));
+  assert.deepEqual(calls.map(e=>e.to),["method:StoreService.read"]);
+});

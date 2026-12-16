@@ -61,6 +61,8 @@ export function generateReport(graph: ArchitectureGraph, risks: ArchitectureRisk
     lines.push("", "### Service calls", "");
     for (const link of links) {
       lines.push("- " + [link.source, "→", link.destination ?? "?", link.operation, link.status, link.observations && ("observations "+link.observations), link.reason, link.endpoint, link.candidates?.join(", "),
+        link.addressConflict && ("path mismatch, compare only: "+link.addressConflict.operation+" "+link.addressConflict.site.file+"#"+link.addressConflict.site.startLine),
+        link.externalScope && ("declared for "+link.externalScope), link.dynamicPath && "dynamic path",
         link.outbox && ["outbox",link.outbox.store,link.outbox.transport,link.outbox.cluster,"configured only"].join(" "),
         link.channel && [link.protocol,link.channel.cluster,link.channel.group,"configured only"].join(" "),
         link.site.file + "#" + link.site.startLine, link.contract?.file,

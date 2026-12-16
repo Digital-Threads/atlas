@@ -6,6 +6,8 @@ import { storageFacts, referenceFacts, type StorageFacts } from "./database.js";
 import type { ArchitectureGraph, GraphEdgeType, GraphNodeType, WorkspaceLink, SourceLocation, ModuleIssue } from "./types.js";
 
 export interface Item {
+  serviceReference?: boolean;
+  contractReceiver?:true;
   grpc?:{service:string;rpc:string;line:number};
   moduleIssues?: ModuleIssue[];
   ops?: OperationFacts;
@@ -47,6 +49,8 @@ export interface Relation {
   job?: string;
   inferred?: boolean;
   conditional?: boolean;
+  kafkaPublisher?:boolean;
+  httpBoundary?:boolean;
   providerStrategy?: "useClass"|"useExisting"|"useFactory";
   declaration?: {environment?: string; example:boolean; required:boolean};
   detail?: string;
@@ -84,7 +88,10 @@ export function buildCatalog(graph: ArchitectureGraph): Catalog {
       const m = n.metadata ?? {};
       const evidence = m.evidence as { startLine?: number } | undefined;
       return {
-        grpc: n.type==="method" ? m.grpc as Item["grpc"] : undefined,
+        serviceReference: n.type==="service" && n.source==="heuristic" && !n.sourceLocation || undefined,
+        contractReceiver:n.type==="method" && n.sourceLocation && Array.isArray(m.integrations) &&
+          m.integrations.some(site=>site?.kind==="receive") ? true as const : undefined,
+        grpc: n.type==="method" ? (m.grpc??m.grpcFactory??m.inferredGrpc) as Item["grpc"] : undefined,
         moduleIssues: n.type==="module" ? m.moduleIssues as ModuleIssue[]|undefined : undefined,
         schema: n.type==="rpc_field" || n.type==="rpc_contract" ? {
           version: m.installed ? undefined : versions.get(String(m.projectId)),
@@ -116,6 +123,8 @@ export function buildCatalog(graph: ArchitectureGraph): Catalog {
           job:str(m.job),transport:str(m.transport),replicas:typeof m.replicas==="number" ? m.replicas : undefined} : undefined,
         testSites:testSites(e), viaOrm:viaOrm || undefined, reference:referenceFacts(e), id: e.id, type: e.type, from: e.from, to: e.to, job:str(m.job), lines: lines.length ? lines : undefined,
         conditional:m.conditional===true || undefined,
+        httpBoundary:m.httpBoundary===true || undefined,
+        kafkaPublisher:e.type==="publishes_to" && m.transport==="kafka" || undefined,
         providerStrategy:e.type==="references" && (m.providerStrategy==="useClass" || m.providerStrategy==="useExisting" || m.providerStrategy==="useFactory") ?
           m.providerStrategy : undefined,
         declaration:e.type==="declares" && typeof m.example==="boolean" ?
@@ -167,8 +176,10 @@ export interface ImpactPath {
   path: string[];
   inferred: boolean;
 }
-export interface ImpactOptions { depth?: number; limit?: number; project?: string }
+export interface ImpactOptions { depth?: number; limit?: number; project?: string; entryProofsOnly?: boolean; allEntries?: boolean }
 export interface ImpactResult {
+  entryProofsOnly?:true;
+  allEntries?:true;
   revision: string;
   target?: Item;
   gaps?:Catalog["gaps"];
@@ -186,7 +197,7 @@ const technical = new Set<GraphEdgeType>(["calls", "handles", "triggers", "sched
 // Walk backward along evidence-bearing relationships. Keep distinct paths to
 // the same endpoint. Never interpret a foreign key as a call.
 export function getImpact(index: CatalogIndex, id: string, options: ImpactOptions = {}): ImpactResult {
-  const depth = Math.min(32, Math.max(1, options.depth ?? 12));
+  const depth = options.allEntries ? Infinity : Math.min(32, Math.max(1, options.depth ?? 12));
   const limit = Math.min(1000, Math.max(1, options.limit ?? 200));
   const target = index.nodes.get(id);
   const paths: ImpactPath[] = [];
@@ -194,13 +205,45 @@ export function getImpact(index: CatalogIndex, id: string, options: ImpactOption
   const tests = new Map<string,ImpactResult["tests"][number]>();
   const result: ImpactResult = { revision: index.revision, target, gaps:index.gaps, status: "not_found", warnings: [], paths, groups: [], tests: [], checks:[], project:options.project };
   if (!target) return {...result,warnings:["missing_target"]};
+  // This projection visits each consumer state once in breadth-first order.
+  // Its size is bounded by the graph, independently of the alternative-path budget.
+  const entriesOnly=options.entryProofsOnly===true || options.allEntries===true;
+  if(options.allEntries)result.allEntries=true;
+  if(entriesOnly)result.entryProofsOnly=true;
+  const moduleScope=target.type==="module";
+  const isEntry=(n:Item,kind:ImpactKind)=>entry.has(n.type) || kind==="receive" ||
+    ((moduleScope || target.type==="table" || !!options.allEntries) && (n.type==="queue" || n.type==="message_topic" || !!n.grpc || !!n.contractReceiver));
   const inScope = (n: Item) => !options.project || n.project === options.project;
   if (options.project && ![...index.nodes.values()].some(inScope)) return { ...result, warnings: ["unknown_project"] };
   if (index.incomplete) warnings.add("incomplete_workspace");
   if (target.type==="column" && !(index.incoming.get(id) ?? []).some(e=>e.type==="reads" || e.type==="writes")) {
     warnings.add("table_only");
   }
-  const queue: ImpactPath[] = [{ kind: "call", path: [id], edgeIds: [], source: target, inferred: false }];
+  // Do not let repeated suffixes of a diamond consume the whole budget before
+  // a deeper entry is seen. First expand each distinct consumer once, then
+  // spend the remaining traversal budget on alternative proofs.
+  const expanded=new Set<string>();
+  const expandedNodes=new Set<string>();
+  // Share suffixes during traversal. A long chain with a single caller must
+  // not retain a separate copy of the full path at every intermediate node.
+  type State=Omit<ImpactPath,"path"|"edgeIds"> & {parent?:State; edge?:string; distance:number};
+  const samplePaths:State[]=[];
+  const deferred:State[]=[];
+  const destinations=new Map<string,State>();
+  const queue:State[] = [{ kind: "call", distance:0, source: target, inferred: false }];
+  const contains=(state:State,id:string)=>{
+    for(let s:State|undefined=state;s;s=s.parent) if(s.source.id===id)return true;
+    return false;
+  };
+  const proof=(state:State):ImpactPath=>{
+    const {kind,source,inferred,contract,delivery,outbox}=state;
+    const path:string[]=[],edgeIds:string[]=[];
+    for(let s:State|undefined=state;s;s=s.parent) {
+      path.push(s.source.id);
+      if(s.edge!==undefined)edgeIds.push(s.edge);
+    }
+    return {kind,source,inferred,contract,delivery,outbox,path,edgeIds};
+  };
   const incoming = (key: string) => index.incoming.get(key) ?? [];
   const outgoing = (key: string) => index.outgoing.get(key) ?? [];
   const seenTests = new Set<string>();
@@ -221,16 +264,18 @@ export function getImpact(index: CatalogIndex, id: string, options: ImpactOption
       tests.set(test.id,linked);
     }
   };
-  for (let i = 0; i < queue.length; i++) {
-    const state = queue[i];
+  const budget=limit*10;
+  let candidates=0;
+  for (let i = 0, alternative=0; i < queue.length || alternative<deferred.length;) {
+    const state = i<queue.length ? queue[i++] : deferred[alternative++];
     const node = state.source;
-    const initial = i === 0;
+    const initial = state.distance===0;
     addTests(node.id,initial ? undefined : state.kind);
     for (const e of incoming(node.id)) if (e.type === "has_method") addTests(e.from,initial ? undefined : state.kind);
     if (!initial && (entry.has(node.type) || state.kind === "receive")) continue;
     const next: Array<[Relation, string, ImpactKind]> = [];
     const job = node.type === "queue" && !initial
-      ? outgoing(node.id).find(e => e.id === state.edgeIds[0] && e.type==="delivers_to")?.job : undefined;
+      ? outgoing(node.id).find(e => e.id === state.edge && e.type==="delivers_to")?.job : undefined;
     for (const edge of incoming(node.id)) {
       if (job && job!=="any" && (edge.type==="enqueues" || edge.type==="schedules") && edge.job!==job) continue;
       let kind = state.kind;
@@ -247,6 +292,10 @@ export function getImpact(index: CatalogIndex, id: string, options: ImpactOption
       else if (node.type === "file" && edge.type === "imports") kind = "potential";
       else if (node.type === "environment_variable" && edge.type === "uses") kind = "potential";
       else if (!technical.has(edge.type)) continue;
+      // A producer can cause the handler to run later. It does not itself
+      // read or write the table through that delivery edge.
+      else if (target.type==="table" && (edge.type==="enqueues" || edge.type==="publishes_to" ||
+          (edge.type==="schedules" && node.type==="queue"))) kind="publish";
       else if (kind === "call") {
         if (edge.type === "reads") kind = "read";
         if (edge.type === "writes") kind = "write";
@@ -258,16 +307,30 @@ export function getImpact(index: CatalogIndex, id: string, options: ImpactOption
       if (initial && node.type === "risk" && edge.type === "references") next.push([edge,edge.to,"potential"]);
       if (initial && edge.type === "delivers_to") next.push([edge, edge.to, "receive"]);
       if (initial && node.type === "file" && edge.type === "declares") next.push([edge, edge.to, "potential"]);
-      if ((initial || target.type === "file") && edge.type === "has_method") next.push([edge, edge.to, state.kind]);
+      // Only a module's actual members form the starting set. Imports and
+      // injections alone do not establish use by a particular operation.
+      if(moduleScope && initial && (edge.type==="contains" || edge.type==="provides" ||
+        (edge.type==="references" && edge.conditional))) next.push([edge,edge.to,"potential"]);
+      if (moduleScope && state.distance===1 && edge.providerStrategy) next.push([edge,edge.to,"potential"]);
+      if ((initial || target.type === "file" || moduleScope && state.distance<=2) && edge.type === "has_method")
+        next.push([edge, edge.to, state.kind]);
     }
     for (const [edge, other, kind] of next) {
-      if (state.edgeIds[0] === edge.id) continue;
-      if (state.path.includes(other)) { warnings.add("cycle"); continue; }
-      if (state.edgeIds.length >= depth) { warnings.add("depth"); continue; }
-      if (queue.length >= limit * 10 + 1 || paths.length >= limit) { warnings.add("limit"); break; }
+      if (state.edge === edge.id) continue;
+      if ((other===id || !entriesOnly || expandedNodes.has(other)) && contains(state,other)) {
+        warnings.add("cycle"); continue;
+      }
+      if (state.distance >= depth) { warnings.add("depth"); continue; }
       const source = index.nodes.get(other);
       if (!source) { warnings.add("missing_source"); continue; }
-      const item:ImpactPath = { kind, source, path: [other, ...state.path], edgeIds: [edge.id, ...state.edgeIds],
+      // Jobs with different names can have different sets of upstream callers.
+      const key=JSON.stringify([other,kind,source.type==="queue" ? edge.job : undefined]);
+      const first=!expanded.has(key);
+      if (!first && entriesOnly) continue;
+      if (!first && candidates>=budget) {warnings.add("limit");continue;}
+      if (first) expanded.add(key);
+      if(entriesOnly)expandedNodes.add(other);
+      const item:State = { kind, source, parent:state, distance:state.distance+1, edge:edge.id,
         inferred: state.inferred || !!edge.inferred || kind === "potential" };
       if (edge.rpc && !state.contract) {
         const {reads,...contract}=edge.rpc;
@@ -277,29 +340,54 @@ export function getImpact(index: CatalogIndex, id: string, options: ImpactOption
       } else if (state.contract) item.contract=state.contract;
       if (edge.delivery || state.delivery) item.delivery=edge.delivery ?? state.delivery;
       if (edge.outbox || state.outbox) item.outbox=edge.outbox ?? state.outbox;
-      queue.push(item);
+      candidates++;
+      if (first) queue.push(item);
+      else if(candidates<=budget) deferred.push(item);
       // The declaration is part of the evidence chain, not a consuming service.
-      if (inScope(source) && !(target.type==="rpc_field" && source.type==="rpc_contract")) paths.push(item);
+      if (inScope(source) && !(target.type==="rpc_field" && source.type==="rpc_contract")) {
+        if(isEntry(source,kind)) {
+          if (!destinations.has(key)) destinations.set(key,item);
+        }
+        if(entriesOnly)continue;
+        if(samplePaths.length<limit) samplePaths.push(item);
+        else warnings.add("limit");
+      }
     }
   }
+  if(entriesOnly) {
+    const proofs=new Set<string>();
+    for(const path of destinations.values()) {
+      const key=JSON.stringify([path.source.id,path.kind]);
+      if(!proofs.has(key))paths.push(proof(path));
+      proofs.add(key);
+    }
+  } else if (warnings.has("limit") && destinations.size) {
+    // Reserve a proof per entry before filling the sample with intermediate
+    // methods. Keep the public result bounded even on very large workspaces.
+    const distinct=new Set([...destinations.values()].sort((a,b)=>
+      a.source.id.localeCompare(b.source.id) || a.kind.localeCompare(b.kind)));
+    const sample=[...distinct,...samplePaths.filter(p=>!distinct.has(p))].slice(0,limit);
+    paths.push(...sample.map(proof));
+  } else paths.push(...samplePaths.map(proof));
+  const groupedEntries = new Set<string>();
   const groups = new Map<string,ImpactResult["groups"][number]>();
-  const suggested=new Set<string>();
+
   for (const path of paths) {
     const {source,kind} = path;
-    if ((entry.has(source.type) || kind==="receive") && !suggested.has(kind+"|"+source.id)) {
-      suggested.add(kind+"|"+source.id);
-      result.checks.push({id:source.id,label:source.label,kind});
-    }
     const key = JSON.stringify([source.project,kind]);
     const group = groups.get(key) ?? {project:source.project, kind, count:0, entries:[] as string[]};
     group.count++;
-    if ((entry.has(source.type) || kind==="receive") && !group.entries.includes(source.id)) group.entries.push(source.id);
+    if (isEntry(source,kind) && !groupedEntries.has(kind+"|"+source.id)) {
+      groupedEntries.add(kind+"|"+source.id);
+      group.entries.push(source.id);
+      result.checks.push({id:source.id,label:source.label,kind});
+    }
     groups.set(key,group);
   }
   if (!result.checks.length) result.checks.push({id:target.id,label:target.label,kind:"potential"});
   const order:ImpactKind[]=["field","operation","read","write","call","receive","publish","potential"];
   const sorted=[...groups.values()].sort((a,b)=>order.indexOf(a.kind)-order.indexOf(b.kind));
-  return { ...result, groups:sorted, tests: [...tests.values()], warnings: [...warnings], status: warnings.size ? "partial" : "complete" };
+  return { ...result, groups:sorted, tests: [...tests.values()], warnings: [...warnings], status: [...warnings].some(w=>!options.allEntries || w!=="cycle") ? "partial" : "complete" };
 }
 
 export function reviewImpact(result:ImpactResult, access?:string) {
@@ -330,6 +418,8 @@ export function impactMarkdown(result: ImpactResult, access?: string) {
     [result.status, ...result.warnings].join(" · "), "",
     ...(result.gaps && result.warnings.includes("incomplete_workspace") ?
       ["Workspace gaps · "+Object.entries(result.gaps).filter(([,n])=>n).map(([label,n])=>label+" "+n).join(" · "),""] : []),
+    ...(result.allEntries ? ["One example per reachable entry and impact kind in the static graph. Message delivery is unverified.", ""] :
+      result.entryProofsOnly ? ["One example per discovered entry and impact kind within the selected depth.", ""] : []),
     ...(result.project ? ["Project · "+quoted(result.project), ""] : []),
     ...(!result.paths.length ? ["No matching paths. Check dynamic bindings and external consumers manually.", ""] : []),
     ...result.groups.filter(g=>!access || access===g.kind).map(g =>

@@ -1,6 +1,8 @@
+import { historyTableId, migrationFacts } from "./data-history.js";
+import { clientIndexes, apiDeclarations, type ApiDeclaration, type ClientIndex } from "./client.js";
 import type { TransactionScope } from "./transactions.js";
 import { isEffect } from "./request-effects.js";
-import type { ArchitectureGraph, GraphEdge, GraphNode, MethodBinding, MethodGap, HandlerFact, WorkspaceLink } from "./types.js";
+import type { IntegrationSite, DataFields, CodeRule, ArchitectureGraph, GraphEdge, GraphNode, MethodBinding, MethodGap, HandlerFact, WorkspaceLink } from "./types.js";
 
 export type FlowEvidence = {
   kind: "source" | "inferred";
@@ -12,6 +14,7 @@ export type FlowEvidence = {
 
 export type StepGuard = {kind:"then" | "else" | "continue" | "loop" | "join" | "try"; line:number; offset?:number};
 type CallSite = {
+  fields?:DataFields;
   parallelGroup?: number;
   guards?: StepGuard[];
   file: string;
@@ -27,6 +30,7 @@ type Action = {
   gap?:MethodGap;
   binding?:MethodBinding;
   conditionalRegistration?:boolean;
+  registrationSites?:{file:string;line:number}[];
   edgeIds: string[];
   target: string;
   label: string;
@@ -44,6 +48,8 @@ export type FlowStep = Omit<Action, "site" | "kind"> & {
   kind: Action["kind"] | "entry" | "handler";
   id: string;
   parent?: number;
+  fields?:DataFields;
+  pathObservations?: number;
   actionIndex?: number;
   branch?: "callback" | "catch";
   order: "source" | "unknown" | "parallel";
@@ -57,7 +63,7 @@ export type FlowStep = Omit<Action, "site" | "kind"> & {
 
 type Route = {
   type?: "route" | "unresolved_operation" | "graphql_operation";
-  trigger?: {type:"scheduled_job"|"queue"|"message_topic"|"grpc"; schedule?:string; disabled?:boolean; uncertain?:boolean};
+  trigger?: {type:"scheduled_job"|"queue"|"message_topic"|"grpc"|"contract"; schedule?:string; disabled?:boolean; uncertain?:boolean};
   project?: string;
   id: string;
   label: string;
@@ -70,12 +76,18 @@ type Route = {
   handlers: Action[];
 };
 export interface RequestIndex {
+  reviewMethods?:Record<string,{label:string;file:string;line:number}>;
+  insertMigrations?:Record<string,number>;
+  clients?:ClientIndex[];
+  apiDeclarations?:ApiDeclaration[];
+  protocols?:{id:string;name:string;file:string;line:number}[];
+  runtimePaths?: ArchitectureGraph["runtimePaths"];
   project: string;
   snapshot: string;
   workspace?: ArchitectureGraph["workspace"];
   routes: Route[];
   background?: Route[];
-  methods: Record<string, { file: string; line: number; code: string; transactions?:TransactionScope[]; actions: Action[] }>;
+  methods: Record<string, { integrations?:IntegrationSite[]; rules?:CodeRule[]; file: string; line: number; code: string; helper?:true; transactions?:TransactionScope[]; actions: Action[] }>;
 }
 
 export interface RequestFlow {
@@ -115,11 +127,33 @@ function positions(edge: GraphEdge): CallSite[] {
 // Expanding paths lazily avoids serializing a copy of each shared subtree per route.
 export function buildRequestIndex(graph: ArchitectureGraph): RequestIndex {
   const nodes = new Map(graph.nodes.map(n => [n.id, n]));
+  const versions=new Map<string,string>();
+  for(const node of graph.nodes)if(node.type==="library" && typeof node.metadata?.version==="string") {
+    versions.set((node.metadata.projectId??"")+"|"+node.label,node.metadata.version);
+  }
   const outgoing = new Map<string, GraphEdge[]>();
   for (const edge of graph.edges) {
     const edges = outgoing.get(edge.from) ?? [];
     edges.push(edge);
     outgoing.set(edge.from, edges);
+  }
+  // A listener can have an ordinary delivery edge while its entire controller
+  // is enabled conditionally. Do not infer this from imports or injection.
+  const optional=new Map<string,NonNullable<Action["registrationSites"]>>();
+  const unconditional=new Set<string>();
+  for (const edge of graph.edges) {
+    if (nodes.get(edge.from)?.type!=="module") continue;
+    if (edge.type==="contains" || edge.type==="provides") unconditional.add(edge.to);
+    if (edge.type!=="references" || edge.metadata?.conditional!==true) continue;
+    const evidence=edge.metadata.evidence as {file?:string;startLine?:number}|undefined;
+    const sites=optional.get(edge.to) ?? [];
+    if(evidence?.file && evidence.startLine) sites.push({file:evidence.file,line:evidence.startLine});
+    optional.set(edge.to,sites);
+  }
+  const conditionalMethods=new Map<string,NonNullable<Action["registrationSites"]>>();
+  for (const [owner,sites] of optional) {
+    if (unconditional.has(owner)) continue;
+    for (const edge of outgoing.get(owner) ?? []) if(edge.type==="has_method") conditionalMethods.set(edge.to,sites);
   }
   const routes: Route[] = [];
   const background: Route[] = [];
@@ -168,16 +202,18 @@ export function buildRequestIndex(graph: ArchitectureGraph): RequestIndex {
         result: typeof resultType === "string" && !["any","unknown"].includes(resultType) ? resultType : undefined,
         checks: related("decorates"), inputs: related("validates"),
       } : undefined;
+      const registrationSites=trigger || remote || edge.type==="handles" ? conditionalMethods.get(target.id) : undefined;
       for (const site of sites) {
         result.push({
-          contract, conditionalRegistration:trigger && edge.metadata?.conditional===true || undefined, edgeIds: effect ? [edge.id, effect.id] : [edge.id],
+          contract, conditionalRegistration:!!registrationSites || trigger && edge.metadata?.conditional===true || undefined,
+          registrationSites, edgeIds: effect ? [edge.id, effect.id] : [edge.id],
           target: subject.id, label: subject.label, gap,
           binding:edge.metadata?.methodBinding as MethodBinding|undefined,
           kind: effect ? (effect.type === "reads" ? "read" : "write") : kind,
           subscriptions: edge.metadata?.subscriptions as string[] | undefined,
-          observations: sites.length===1 && typeof edge.metadata?.runtimeObservations === "number" ? edge.metadata.runtimeObservations : undefined,
-          site, remote:remote && sites.length>1 ? {...remote, site:{file:site.file,startLine:site.startLine,endLine:site.endLine}} : remote, rule: String(edge.metadata?.orm ?? edge.metadata?.client ?? edge.type),
-          inferred: !!effect || kind === "read" || kind === "write" || edge.source === "heuristic",
+          observations: !effect && sites.length===1 && typeof edge.metadata?.runtimeObservations === "number" ? edge.metadata.runtimeObservations : undefined,
+          site, remote:remote && sites.length>1 ? {...remote, site:{file:site.file,startLine:site.startLine,endLine:site.endLine}} : remote, rule: target.type==="function" ? "function" : String(edge.metadata?.orm ?? edge.metadata?.client ?? edge.type),
+          inferred: !!remote?.automatic || !!effect || kind === "read" || kind === "write" || edge.source === "heuristic",
           operation: effect ? target.label : typeof edge.metadata?.operation === "string" ? edge.metadata.operation : undefined,
         });
       }
@@ -186,14 +222,16 @@ export function buildRequestIndex(graph: ArchitectureGraph): RequestIndex {
   }
 
   for (const node of graph.nodes) {
-    const rpc=node.metadata?.grpc as {service:string;rpc:string;line:number}|undefined;
-    if (node.type==="method" && rpc && node.sourceLocation) {
+    const rpc=(node.metadata?.grpc ?? node.metadata?.grpcFactory ?? node.metadata?.inferredGrpc) as {service:string;rpc:string;line:number}|undefined;
+    const receiver=(node.metadata?.integrations as IntegrationSite[]|undefined)?.find(s=>s.kind==="receive");
+    if (node.type==="method" && (rpc || receiver) && node.sourceLocation) {
       pending.push(node.id);
       const result=node.metadata?.returnType;
-      background.push({id:node.id,label:rpc.service+"."+rpc.rpc,trigger:{type:"grpc"},
+      background.push({id:node.id,label:rpc ? rpc.service+"."+rpc.rpc : receiver!.symbol,trigger:{type:rpc?"grpc":"contract"},
         project:typeof node.metadata?.projectId==="string" ? node.metadata.projectId : undefined,
-        handlers:[{target:node.id,label:node.label,kind:"call",rule:"grpc.handler",edgeIds:[],
-          site:{file:node.sourceLocation.file,startLine:rpc.line,endLine:rpc.line,offset:0,context:[],awaited:false},
+        handlers:[{target:node.id,label:node.label,kind:"call",rule:node.metadata?.grpcFactory?"grpc.factory":node.metadata?.inferredGrpc?"grpc.inferred":rpc?"grpc.handler":"contract.handler",edgeIds:[],
+          conditionalRegistration:conditionalMethods.has(node.id) || undefined,registrationSites:conditionalMethods.get(node.id),
+          site:{file:node.sourceLocation.file,startLine:(rpc??receiver)!.line,endLine:(rpc??receiver)!.line,offset:0,context:[],awaited:false},
           contract:{checks:[],inputs:[],declared:node.metadata?.returnDeclared===true,
             result:typeof result==="string" && !["any","unknown"].includes(result) ? result : undefined,
             lifecycle:node.metadata?.handlerLifecycle as HandlerFact[]|undefined}}]});
@@ -226,15 +264,44 @@ export function buildRequestIndex(graph: ArchitectureGraph): RequestIndex {
     if (methods[id]) continue;
     const node = nodes.get(id);
     if (!node?.sourceLocation?.startLine) continue;
-    methods[id] = { transactions:node.metadata?.transactions as TransactionScope[]|undefined, file: node.sourceLocation.file, line: node.sourceLocation.startLine,
+    const integrations=(node.metadata?.integrations as IntegrationSite[]|undefined)?.map(site=>{
+      const pkg=site.module.split("/").slice(0,site.module.startsWith("@")?2:1).join("/");
+      return {...site,version:versions.get((node.metadata?.projectId??"")+"|"+pkg)};
+    });
+    methods[id] = { integrations,rules:node.metadata?.rules as CodeRule[]|undefined, ...(node.type==="function" ? {helper:true} : {}), transactions:node.metadata?.transactions as TransactionScope[]|undefined, file: node.sourceLocation.file, line: node.sourceLocation.startLine,
       code: typeof node.metadata?.sourcePreview==="string" ? node.metadata.sourcePreview : "", actions: actions(node) };
   }
-  return { project: graph.project.name, snapshot: graph.workspace?.revision ?? graph.project.createdAt, workspace: graph.workspace, routes, methods, ...(background.length ? {background} : {}) };
+  const reviewMethods:NonNullable<RequestIndex["reviewMethods"]>=Object.create(null);
+  for(const link of graph.workspace?.links??[]){
+    if(link.protocol!=="grpc")continue;
+    for(const id of link.review?.possibleEntries??[]){
+      const n=nodes.get(id);
+      if(n?.type!=="method" || !n.sourceLocation)continue;
+      reviewMethods[id]={label:n.label,file:n.sourceLocation.file,
+        line:Number(n.metadata?.implementationLine??n.sourceLocation.startLine)};
+    }
+  }
+  const protocols=graph.nodes.flatMap(n=>n.type==="rpc_contract" && n.sourceLocation?.startLine ?
+    [{id:n.id,name:n.label,file:n.sourceLocation.file,line:n.sourceLocation.startLine}]:[]);
+  const inserts = new Map<string,number>();
+  for (const node of graph.nodes) {
+    if (node.type!=="migration") continue;
+    const project=typeof node.metadata?.projectId==="string" ? node.metadata.projectId : undefined;
+    const targets=new Set<string>();
+    for (const op of migrationFacts(node)?.operations ?? []) {
+      if (op.phase!=="up" || op.action!=="insert" || !op.table) continue;
+      const id=historyTableId(project,op.table);
+      if (nodes.get(id)?.type==="table") targets.add(id);
+    }
+    for (const id of targets) inserts.set(id,(inserts.get(id) ?? 0)+1);
+  }
+  return { reviewMethods:Object.keys(reviewMethods).length?reviewMethods:undefined, insertMigrations:inserts.size ? Object.fromEntries(inserts) : undefined,
+    protocols:protocols.length?protocols:undefined, clients:clientIndexes(graph), apiDeclarations:apiDeclarations(graph), runtimePaths:graph.runtimePaths, project: graph.project.name, snapshot: graph.workspace?.revision ?? graph.project.createdAt, workspace: graph.workspace, routes, methods, ...(background.length ? {background} : {}) };
 }
 
 function actionKind(edge: GraphEdge, target: GraphNode): Action["kind"] | undefined {
   switch (edge.type) {
-    case "handles": case "calls": return target.type === "method" ? "call" : undefined;
+    case "handles": case "calls": return target.type === "method" || target.type==="function" ? "call" : undefined;
     case "connects_to": return target.type === "external_api" ? "external" : undefined;
     case "uses": return target.type === "environment_variable" ? "config" : undefined;
     case "publishes_to": case "enqueues": return "publish";
@@ -251,6 +318,30 @@ export function requestEntry(index:RequestIndex, routeId:string) {
     routeMaps.set(index,lookup);
   }
   return lookup.get(routeId);
+}
+
+// Follow each step's real parent. Adjacency in the flat UI list may instead
+// represent two siblings or alternative outcomes. A repeated site remains
+// unattributed even when its parent and target are known.
+const pathMaps=new WeakMap<RequestIndex,Map<string,number>>();
+function annotatePaths(index:RequestIndex,steps:FlowStep[]) {
+  const paths=index.runtimePaths;
+  if (!paths?.length) return;
+  let lookup=pathMaps.get(index);
+  if (!lookup) {
+    lookup=new Map(paths.map(({parent,edge},i)=>[parent+"/"+edge,i]));
+    pathMaps.set(index,lookup);
+  }
+  const matched=new Map([[0,-1]]);
+  for(const [i,step] of steps.entries()) {
+    if (!step.observations || step.parent===undefined || step.edgeIds.length!==1) continue;
+    const parent=matched.get(step.parent);
+    if (parent===undefined) continue;
+    const id=lookup.get(parent+"/"+step.edgeIds[0]);
+    if (id===undefined) continue;
+    matched.set(i,id);
+    step.pathObservations=paths[id].count;
+  }
 }
 
 export function requestFlow(index: RequestIndex, routeId: string, limit = 80, handlerId?: string, via?: readonly number[], effect = false): RequestFlow {
@@ -271,12 +362,14 @@ export function requestFlow(index: RequestIndex, routeId: string, limit = 80, ha
   const evidence = (owner: string, site: CallSite, rule: string): FlowEvidence => ({
     kind: "source", owner, file: site.file, lines: [site.startLine, site.endLine], rule,
   });
-  const entry = evidence(handler.target, handler.site, route.trigger?.type ?? (/^Query |^Subscription |^Mutation /.test(route.label)
+  const registration=["go.handler","grpc.factory","grpc.inferred"].includes(handler.rule);
+  const inferred=(handler.rule==="grpc.inferred" || handler.rule==="grpc.factory") || undefined;
+  const entry = evidence(handler.target, handler.site, registration?handler.rule:route.trigger?.type ?? (/^Query |^Subscription |^Mutation /.test(route.label)
     ? "graphql.resolver" : route.contractSource ? "ts-rest.handler" : "nestjs.route"));
-  steps.push({ id: route.trigger?.type==="grpc" ? "grpc:"+route.id : route.id, target: route.id, label: route.label, kind: "entry", order: "source",
-    rule: entry.rule, evidence: [entry], edgeIds: [] });
+  steps.push({ id: route.trigger?.type==="grpc" || route.trigger?.type==="contract" ? route.trigger.type+":"+route.id : route.id, target: route.id, label: route.label, kind: "entry", order: "source",
+    rule: entry.rule, inferred, evidence: [entry], edgeIds: [] });
   steps.push({ id: handler.target, target: handler.target, label: handler.label, kind: "handler", order: "source",
-    conditionalRegistration:handler.conditionalRegistration, contract:handler.contract, gap:handler.gap, observations: handler.observations, rule: route.trigger ? "consumer" : entry.rule === "graphql.resolver" ? "resolver" : "handles", parent: 0, evidence: [entry], edgeIds: handler.edgeIds });
+    conditionalRegistration:handler.conditionalRegistration, registrationSites:handler.registrationSites, contract:handler.contract, gap:handler.gap, observations: handler.observations, inferred, rule: registration?handler.rule:route.trigger ? "consumer" : entry.rule === "graphql.resolver" ? "resolver" : "handles", parent: 0, evidence: [entry], edgeIds: handler.edgeIds });
 
   const stack = new Set<string>();
   // A chosen callback retains only its ancestry, then resumes normal traversal.
@@ -311,7 +404,7 @@ export function requestFlow(index: RequestIndex, routeId: string, limit = 80, ha
       if (action.remote && !["linked", "external"].includes(action.remote.status)) warnings.add("remote_gap");
       const next = steps.length;
       steps.push({ ...action, id: parent + "/" + action.edgeIds[0] + "@" + site.offset,
-        parent, actionIndex, branch, order, awaited: site.awaited, condition: prerequisite, guards:site.guards, parallelGroup:site.parallelGroup,
+        parent, actionIndex, branch, order, fields:site.fields, awaited: site.awaited, condition: prerequisite, guards:site.guards, parallelGroup:site.parallelGroup,
         evidence: action.inferred ? [source, { ...source, kind: "inferred", rule: action.rule }] : [source] });
       if (action.kind === "call" && !(effect && endpoint)) expand(action.target, next, depth+1);
       if (site.awaited && !site.context.length && !site.guards?.some(g=>!["continue","join"].includes(g.kind))) {
@@ -322,6 +415,7 @@ export function requestFlow(index: RequestIndex, routeId: string, limit = 80, ha
   }
   expand(handler.target, 1);
   if (!reachedBranch) return {status:"not_found",steps:[],warnings:["missing_branch"]};
+  annotatePaths(index,steps);
   return { steps, status: warnings.size ? "partial" : "complete", warnings: [...warnings] };
 }
 
@@ -348,4 +442,16 @@ export function requestChoices(steps:FlowStep[], index:number):StepChoice[] {
     if (choices.some(c=>c.kind!==guard.kind)) return choices;
   }
   return [];
+}
+
+// A shared .proto shows the expected operation. Matching declarations alone
+// cannot identify a running server or change an unresolved workspace link.
+export function matchingContracts(index:RequestIndex,link:WorkspaceLink) {
+  if(link.protocol!=="grpc" || link.status==="linked" || link.contract)return [];
+  const name=link.operation.replace(/^\//,"").replaceAll("/",".").toLowerCase();
+  if(!name.includes("."))return [];
+  return index.protocols?.filter(p=>{
+    const qualified=p.name.toLowerCase();
+    return qualified===name || qualified.endsWith("."+name);
+  })??[];
 }

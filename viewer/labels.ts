@@ -21,8 +21,9 @@ export const kinds: Record<string, string> = {
 
 export const protocols = {outbox:"Outbox",grpc:"gRPC",http:"HTTP",graphql:"GraphQL",nats:"NATS",kafka:"Kafka",bull:"Bull"};
 export const statuses = { linked:msg("Связь найдена"), external:msg("Внешний сервис"), ambiguous:msg("Несколько адресатов"),
-  incompatible:msg("Версии различаются"), unresolved:msg("Не подтверждена") };
+  incompatible:msg("Пути не совпадают"), unresolved:msg("Не подтверждена") };
 export const reasons: Record<string, string> = {
+  address_conflict: msg("В этом приложении найден маршрут без добавленной части. Уточните, должен ли клиент добавлять её, и проверьте правила шлюза."),
   endpoint_mismatch: msg("Адрес запроса отличается от пути к схеме GraphQL в выбранном окружении."),
   unknown_operation: msg("Не удалось выделить одно корневое поле GraphQL. Проверьте документ и выбранную операцию."),
   channel_scope: msg("Настройки отправителя и подписчика расходятся. Переход не подтверждён."),

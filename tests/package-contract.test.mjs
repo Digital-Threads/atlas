@@ -1,3 +1,4 @@
+import {scanSource} from "./fixtures/scan-source.mjs";
 import assert from "node:assert/strict";
 import { cp, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
@@ -76,4 +77,55 @@ test("R30 · an installed ts-rest source retains its original address when a che
   const conflict=await scan();
   assert.equal(conflict.pkg.status,"conflict");
   assert.ok(conflict.route.addressUnknown);
+});
+
+test("Bun root resolutions distinguish an outdated npm checkout from conflicting active locks",async()=>{
+  const {workspace,version,dir}=await contracts();
+  await version("1.0.0");
+  const root=resolve(dir,"backend");
+  await writeFile(resolve(root,"bun.lock"),'{"lockfileVersion":1,"workspaces":{"":{"dependencies":{"@demo/client":"1.0.0"}}},"packages":{"@demo/client":["@demo/client@1.0.0","private-registry-info",{}],},}');
+  const npm=declared=>writeFile(resolve(root,"package-lock.json"),JSON.stringify({packages:{
+    "":{dependencies:{"@demo/client":declared}},"node_modules/@demo/client":{version:"0.9.0"}
+  }}));
+  const scan=async(ignore=[])=>{
+    const {graph}=await scanWorkspace({workspace,ignore});
+    assert.ok(!JSON.stringify(graph).includes("private-registry-info"));
+    return graph.workspace.packages[0];
+  };
+  const first=await scan();
+  assert.equal(first.lockfile,"bun.lock");
+  assert.equal(first.resolved,1);
+  await npm("0.9.0");
+  assert.equal((await scan()).status,"conflict");
+  await cp(resolve(dir,"contract"),resolve(root,"node_modules/@demo/client"),{recursive:true});
+  const both=await scan();
+  assert.equal(both.staleNpm,"0.9.0");
+  assert.equal(both.installed,"1.0.0");
+  assert.equal(both.resolved,1);
+  assert.equal((await scan(["bun.lock"])).status,"conflict");
+  await npm("1.0.0");
+  assert.equal((await scan()).status,"conflict");
+});
+
+test("a ts-rest implementation participates in the primary path, nested callbacks and unrelated handlers stay separate",async()=>{
+  const {graph}=await scanSource({"src/catalog.ts":`
+    import {Controller,Injectable} from "@nestjs/common";
+    import {TsRestHandler,tsRestHandler as endpoint} from "@ts-rest/nest";
+    const api={list:{method:"GET",path:"/books"},one:{method:"GET",path:"/book"},other:{method:"POST",path:"/book"}};
+    @Injectable() class LibraryService { list(){} deferred(){} }
+    @Controller() class LibraryController {
+      constructor(private readonly library:LibraryService){}
+      @TsRestHandler(api.list) list(){return endpoint(api.list, async()=>{
+        setTimeout(()=>this.library.deferred(),100);
+        return this.library.list();
+      })}
+      @TsRestHandler(api.one) one(){return endpoint(api.list,()=>this.library.list())}
+      @TsRestHandler(api.other) other(){const endpoint=mock;return endpoint(api.other,()=>this.library.list())}
+    }`});
+  const index=buildRequestIndex(graph);
+  const find=label=>requestFlow(index,index.routes.find(r=>r.label===label).id);
+  const list=find("GET /books");
+  assert.deepEqual(list.steps.map(s=>s.label),["GET /books","LibraryController.list","LibraryService.list"]);
+  assert.ok(list.warnings.includes("separate_branch"));
+  for(const label of ["GET /book","POST /book"])assert.equal(find(label).steps.length,2);
 });

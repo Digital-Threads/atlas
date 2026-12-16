@@ -21,7 +21,7 @@ export async function writePreviews(viewer: string, graph: ArchitectureGraph, in
   const byProject = new Map<string,Record<string,string>>();
   for (const id of Object.keys(files ?? {})) byProject.set(id, Object.create(null));
   for (const node of graph.nodes) {
-    if (node.type !== "method" || typeof node.metadata?.sourcePreview !== "string") continue;
+    if ((node.type !== "method" && node.type !== "function") || typeof node.metadata?.sourcePreview !== "string") continue;
     // Workspace routes already carry the code needed by the step inspector.
     if (files && index.methods[node.id]) continue;
     const previews = byProject.get(String(node.metadata.projectId)) ?? fallback;

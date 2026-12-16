@@ -1,3 +1,5 @@
+import { checkCrossStack } from "./check-cross-stack.mjs";
+import { checkClientPaths } from "./check-client-paths.mjs";
 import { checkLanguage } from "./check-language.mjs";
 import { checkCatalogList } from "./check-catalog-list.mjs";
 import { checkMethods } from "./check-methods.mjs";
@@ -30,7 +32,9 @@ const { workspace, dir } = await combined();
 const { outputPath } = await scanWorkspace({workspace});
 const browser = await chromium.launch({ executablePath: process.env.ATLAS_CHROMIUM_PATH });
 try {
+  await checkCrossStack(browser);
   await checkLanguage(browser);
+  await checkClientPaths(browser);
   await checkCatalogList(browser,outputPath,out);
   await checkProjectMap(browser);
   await checkConfiguredHttp(browser);

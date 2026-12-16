@@ -128,6 +128,12 @@ spec:
 
 test("A36 · simple schedules get a readable summary without guessing missing fields",()=>{
   assert.equal(scheduleSummary({expression:"0 15 9,18 * * 1-5"}),"По будням в 09:15 и 18:15");
+  assert.equal(scheduleSummary({expression:"*/15 * * * * *"}),"Каждые 15 секунд");
+  assert.equal(scheduleSummary({expression:"*/2 * * * * *"}),"Каждые 2 секунды");
+  assert.equal(scheduleSummary({expression:"* * * * * *"},"en"),"Every second");
+  assert.equal(scheduleSummary({expression:"*/30 * * * * *"},"en"),"Every 30 seconds");
+  assert.equal(scheduleSummary({expression:"*/7 * * * * *"}),undefined);
+  assert.equal(scheduleSummary({expression:"*/2 2 * * * *"}),undefined);
   assert.equal(scheduleSummary({expression:"*/15 * * * *"}),"Каждые 15 минут");
   assert.equal(scheduleSummary({expression:"30 15 9 * * 1-5"}),undefined);
   assert.equal(scheduleSummary({expression:"10 6 15 * *"}),undefined);

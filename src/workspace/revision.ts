@@ -22,12 +22,12 @@ export async function checkoutCommit(root:string) {
   } catch { /* No Git installation, unreadable checkout or unborn branch. */ }
 }
 
-export async function verifyMember(root:string, outputPath:string, revision:string|undefined, commit:string|undefined,
+export async function verifyMember(projectId:string,root:string, outputPath:string, revision:string|undefined, commit:string|undefined,
   ignore?:string[], discoveryRoot?:string, grpcConstants?:GrpcConstant[]) {
   // A preceding member can change while the next one is being analysed.
   // Recheck file identities without updating the first scan's cache.
   const {files} = await scanFiles(root,{ignore,discoveryRoot,readOnly:true,cachePath:resolve(outputPath,"cache/files.json")});
   if (fingerprintFiles(files,ignore,grpcConstants) !== revision || await checkoutCommit(root) !== commit) {
-    throw new Error("Workspace changed during the scan. Run atlas scan again.");
+    throw new Error("Workspace changed during the scan (" + projectId + "). Run atlas scan again.");
   }
 }

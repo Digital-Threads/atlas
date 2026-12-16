@@ -18,7 +18,8 @@ export function isEffect(action:Action) {
 // One shortest example per source site and execution context. Never concatenate
 // siblings or use a module's injections as proof of a method call.
 export type MissingCall={owner:string;action:Action};
-export function requestEffects(index:RequestIndex, handler:string, reachable?:ReadonlySet<string>, missing?:Map<Action,MissingCall>) {
+export function requestEffects(index:RequestIndex, handler:string, reachable?:ReadonlySet<string>, missing?:Map<Action,MissingCall>,
+  methods?:Map<string,string>) {
   const effects:RequestEffect[]=[];
   const queue:Path[]=[{owner:handler,conditional:false}];
   const seen=new Set<string>();
@@ -51,7 +52,12 @@ export function requestEffects(index:RequestIndex, handler:string, reachable?:Re
       // operation into that branch when the viewer would stop at the cycle.
       let ancestor:Path|undefined=path;
       while(ancestor && ancestor.owner!==target) ancestor=ancestor.parent;
-      if(!ancestor) queue.push({owner:target,position,branch,conditional,parent:path});
+      if(!ancestor) {
+        // Only collect source matches along calls the viewer can follow. An
+        // injected provider or an unresolved method is not a reachable caller.
+        if (methods && !methods.has(target) && index.methods[target]) methods.set(target,action.label);
+        queue.push({owner:target,position,branch,conditional,parent:path});
+      }
     }
   }
   return {effects,unresolved:unresolved.size};

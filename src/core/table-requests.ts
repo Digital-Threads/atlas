@@ -67,7 +67,7 @@ function reachableMethods(index:RequestIndex,tableId:string,includeBranches:bool
 
 // Keep conditional paths and background handlers out of direct request counts.
 // Validate each possible access against the forward call graph.
-export function tableBranches(index:RequestIndex,tableId:string) {
+export function tableBranches(index:RequestIndex,tableId:string,includeDirect=false) {
   const reachable=reachableMethods(index,tableId,true);
   const paths:{route:RequestIndex["routes"][number];handler:string;label:string;hit:RequestEffect}[]=[];
   for(const route of [...index.routes,...index.background ?? []]) {
@@ -75,7 +75,7 @@ export function tableBranches(index:RequestIndex,tableId:string) {
       if(!reachable.has(method.target) || (method.gap && method.gap.kind!=="preview")) continue;
       if(route.handlers.filter(h=>h.target===method.target).length!==1) continue;
       for(const hit of requestEffects(index,method.target,reachable).effects) {
-        if(!route.trigger && !hit.branch) continue;
+        if(!includeDirect && !route.trigger && !hit.branch) continue;
         if(hit.action.target!==tableId || !["read","write"].includes(hit.action.kind)) continue;
         paths.push({route,handler:method.target,label:method.label,hit});
       }

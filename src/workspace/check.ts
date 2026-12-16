@@ -8,14 +8,20 @@ import { z } from "zod";
 
 const id = z.string().regex(/^[a-zA-Z0-9_][\w.-]*$/);
 const endpoint = z.string().regex(/^[a-zA-Z0-9_][\w.-]*\/[a-zA-Z0-9_][\w.-]*$/);
+// Shared libraries may have no unique Nest application. A project-wide rule
+// can only name a literal external domain. It can never join two handlers.
+const shared = z.string().regex(/^[a-zA-Z0-9_][\w.-]*\/\*$/);
+const domain = /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*$/i;
 const prefix = z.string().regex(/^\/(?:[\w-]+(?:\/[\w-]+)*)?$/);
 const httpKey = z.string().regex(/^(?:config:[a-zA-Z_][\w.-]*|env:[A-Z][A-Z0-9_]*)$/);
 const binding = z.strictObject({
-  environment: id.optional(), from: endpoint, client: z.union([id,httpKey]), protocol: id,
+  environment: id.optional(), from: z.union([endpoint,shared]), client: z.union([id,httpKey]), protocol: id,
   target: endpoint.optional(), external: id.optional(), contract: id.optional(),
   definitions: id.optional(), path: prefix.optional(), basePath: prefix.optional(),
   rewrite: z.strictObject({from:prefix,to:prefix}).optional(),
 }).refine(value => Boolean(value.target) !== Boolean(value.external) &&
+  (!value.from.endsWith("/*") || (value.protocol==="http" && value.external && domain.test(value.client) &&
+    !value.contract && !value.definitions)) &&
   (!value.client.includes(":") || ["http","graphql"].includes(value.protocol)) &&
   (value.protocol === "graphql" ? !!value.path : !value.path) &&
   (!value.basePath || (value.protocol==="http" && !!value.target && httpKey.safeParse(value.client).success)) &&
@@ -37,7 +43,7 @@ const channel = z.strictObject({
   cluster: id, topic, subscribers: z.array(subscriber).min(1),
 }).refine(c=>!c.prefixVariable || (c.transport==="kafka" && c.prefix!==undefined && !c.outbox))
   .refine(c => c.transport !== "bull" || (!c.outbox && c.subscribers.length === 1 && !c.subscribers[0].pattern));
-const manifest = z.strictObject({
+export const manifest = z.strictObject({
   version: z.literal(1), id, environment: id,
   projects: z.array(z.strictObject({
     grpcDeclarations: z.array(z.string().min(1)).optional(),
@@ -60,6 +66,7 @@ interface Member {
 }
 
 export interface WorkspaceCheck {
+  localRules?: {bindings:number; channels:number; skipped:number};
   id?: string;
   environment?: string;
   status: "ready" | "partial" | "invalid";
@@ -113,6 +120,16 @@ async function inspectMember(project: Member, skip: Excluded) {
     }
   }
   if (!registered.has(project.root) && await hasMain(project.root, skip)) apps.add("main");
+  // Projects can keep their Nest entry inside src/app or src/apps.
+  if (!apps.size) for (const folder of ["app","apps"]) {
+    const base=resolve(project.root,"src",folder);
+    if (skip("src/"+folder+"/") || !(await lstat(resolve(project.root,"src")).catch(()=>undefined))?.isDirectory() ||
+        !(await lstat(base).catch(()=>undefined))?.isDirectory()) continue;
+    for (const main of ["main.ts","main.js"]) {
+      if (skip("src/"+folder+"/"+main)) continue;
+      if ((await lstat(resolve(base,main)).catch(()=>undefined))?.isFile()) apps.add(folder==="app"?"app":"main");
+    }
+  }
   const dependencies=pkg.dependencies as Record<string,unknown>|undefined;
   if (dependencies?.payload && dependencies?.["@payloadcms/next"] && !skip("src/payload.config.ts") &&
     (await lstat(resolve(project.root,"src/payload.config.ts")).catch(()=>undefined))?.isFile()) apps.add("main");
@@ -185,11 +202,19 @@ export async function checkMembers(root:string,input:unknown,ignore?:string[]):P
     report.projects.push(member);
   }
   const seen = new Set<string>();
+  const scopes = new Map<string,boolean>();
   for (const item of bindings) {
     const env = item.environment ?? environment;
-    const key = [env, item.from, item.protocol, item.client].join("/");
+    // One injected gRPC client can expose several services. Reject competing
+    // destinations for the same service, including same-name packages.
+    const service=item.protocol==="grpc" ? item.contract?.split(".").at(-1) : undefined;
+    const key = [env, item.from, item.protocol, item.client, service].join("/");
     if (seen.has(key)) issue("binding-conflict", key);
     seen.add(key);
+    const scope = [env,item.from.split("/")[0],item.client].join("/");
+    const all = item.from.endsWith("/*");
+    if (scopes.has(scope) && scopes.get(scope)!==all) issue("binding-conflict",key);
+    scopes.set(scope,all);
     if (item.definitions && !members.has(item.definitions)) issue("unknown-project", item.definitions);
     for (const ref of [item.from, item.target]) {
       if (ref && !members.has(ref.split("/")[0])) issue("unknown-project", ref);
@@ -223,7 +248,7 @@ export async function checkMembers(root:string,input:unknown,ignore?:string[]):P
     if (project.grpcDeclarations?.length) {
       try { project.grpcConstants=await readGrpcDeclarations(project.root,project.grpcDeclarations,skip); }
       catch {
-        issue("invalid-grpc-declaration", project.id + " requires exact, local .gitignored TypeScript files with exported literal *_SERVICE_NAME constants. Check --ignore and symlinks.");
+        issue("invalid-grpc-declaration", project.id + " requires exact .gitignored TypeScript files or package: exports of a locally installed package with literal service names or generated unary registrations. Check --ignore and symlinks.");
       }
     }
     try {
@@ -242,7 +267,7 @@ export async function checkMembers(root:string,input:unknown,ignore?:string[]):P
     if (!ref) continue;
     const [project, app] = ref.split("/");
     const member = members.get(project);
-    if (member?.available && !member.applications.includes(app)) issue("unverified-app", ref, true);
+    if (app!=="*" && member?.available && !member.applications.includes(app)) issue("unverified-app", ref, true);
   }
   return report;
 }

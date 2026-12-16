@@ -1,11 +1,18 @@
+import { scheduleSummary } from "../src/core/infrastructure";
+import { ScanScope } from "./scan-scope";
+import { SearchHelp,searchTerms } from "./search-help";
+import { Clients, SearchClients } from "./clients";
 import { StartHere } from "./start-here";
-import { ModuleEntries, ModuleList, moduleMatch, moduleHint } from "./module-entries";
+import { ModuleEntries, ModuleList, moduleMatch, moduleHint, moduleOverview } from "./module-entries";
 import { LanguageButton } from "./language";
 import { msg, locale } from "./i18n";
 import { callSite, serviceTitle, involvesProject } from "./topology";
 import { RequestPreview } from "./request-preview";
+import { LinkSetup } from "./link-setup";
 import { MessageMatches, ProjectLinks } from "./project-map";
 import { Density } from "./density";
+import { stepFragment } from "./step-link";
+import { CodeSearch } from "./code-search";
 import { SourcePreview } from "./source-preview";
 import { address, cleanSearch, findItems } from "./find";
 import { countByType, isOperation, inScope } from "../src/core/inventory";
@@ -23,6 +30,7 @@ import { ArchitectureMap } from "./architecture";
 import { declaredModule, severity, kinds, protocols, relations, statuses } from "./labels";
 import { useEffect, useImperativeHandle, useMemo, useRef, useState, type RefObject } from "react";
 import { Impact, testBasis } from "./impact";
+import { catalogEdgeId } from "../src/core/catalog-id";
 import { catalogIndexSteps, type Catalog, type CatalogIndex, type Item, type Relation } from "../src/core/impact";
 import type { GraphNodeType, WorkspaceLink } from "../src/core/types";
 import { requestEntry, type RequestIndex } from "../src/core/request-flow";
@@ -36,8 +44,8 @@ declare global {
   }
 }
 export type Page = {
-  tab: string; resource?:string; moduleView?:string; entryQuery?:string; entryType?:string; sample?:string; sort?:string; consumer?:string; impactDepth?:string; review?:string; stage?:string; job?:string; sender?:string; receiver?:string; app?:string; section?:string; mode?:string; from?:string; to?:string; direction?:string; depth?:string; skip?:string; trace?:string; at?:string;
-  env?: string; root?: string; group?: string; pick?: string; id?: string; project?: string; type?: string; query?: string; severity?: string; link?: string; line?: string; status?: string; match?: string; impact?: string; access?: string };
+  tab: string; resource?:string; moduleView?:string; entryQuery?:string; entryType?:string; sample?:string; sort?:string; consumer?:string; impactEntry?:string; impactDepth?:string; impactLimit?:string; review?:string; stage?:string; job?:string; sender?:string; receiver?:string; app?:string; section?:string; mode?:string; from?:string; to?:string; direction?:string; depth?:string; skip?:string; trace?:string; at?:string;
+  env?: string; root?: string; group?: string; pick?: string; id?: string; project?: string; type?: string; query?: string; severity?: string; link?: string; line?: string; status?: string; match?: string; impact?: string; access?: string; field?:string; fieldRole?:string };
 export type Move = (value: Page, replace?: boolean, origin?: Origin) => void;
 export type Choose = (route: string, step: number, module?:Item, handler?:string, via?:number[]) => void;
 type Props = { customize:()=>void; index: RequestIndex; close?: () => void; search?: () => void; choose: Choose; page: Page; move: Move };
@@ -99,6 +107,13 @@ async function buildIndex(data:Catalog) {
   return part.value;
 }
 
+function decodeBase64(encoded:string) {
+  const binary=atob(encoded);
+  const bytes=new Uint8Array(binary.length);
+  for(let i=0;i<binary.length;i++) bytes[i]=binary.charCodeAt(i);
+  return bytes;
+}
+
 // A script element works offline under file:// and the viewer's local CSP.
 // Only load one representation. Old exports and browsers without gzip support
 // use the original file, as do incomplete or mismatched compact copies.
@@ -121,11 +136,30 @@ async function readCatalog(revision:string,packed:boolean) {
   let data=window.__ATLAS_CATALOG__;
   if(packed) {
     if(!encoded) throw new Error();
-    const binary=atob(encoded);
-    const bytes=new Uint8Array(binary.length);
-    for(let i=0;i<binary.length;i++) bytes[i]=binary.charCodeAt(i);
+    const native=(Uint8Array as typeof Uint8Array & {fromBase64?:(text:string)=>Uint8Array<ArrayBuffer>}).fromBase64;
+    const bytes=native ? native(encoded) : decodeBase64(encoded);
     const stream=new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
-    data=await new Response(stream).json();
+    const decoded=await new Response(stream).json();
+    if (decoded?.indexedEndpoints) {
+      // Expand indices against the exact same snapshot before exposing any data.
+      const {nodes,edges}=decoded;
+      if (!Array.isArray(nodes) || !Array.isArray(edges) || decoded.revision!==revision) throw new Error();
+      const baseId=catalogEdgeId(nodes);
+      for (const edge of edges) {
+        if (edge.id===0 || edge.id===1) {
+          if (!Number.isInteger(edge.from) || !Number.isInteger(edge.to)) throw new Error();
+          const base=baseId(edge.from,edge.to,edge.type);
+          if (!base) throw new Error();
+          edge.id=edge.id===0 ? base : base+edge.type;
+        }
+        if (typeof edge.id!=="string") throw new Error();
+        if (typeof edge.from==="number") edge.from=nodes[edge.from].id;
+        if (typeof edge.to==="number") edge.to=nodes[edge.to].id;
+        if (typeof edge.from!=="string" || typeof edge.to!=="string") throw new Error();
+      }
+      delete decoded.indexedEndpoints;
+    }
+    data=decoded;
   }
   if(!data || data.revision!==revision || !Array.isArray(data.nodes) || !Array.isArray(data.edges)) throw new Error();
   return data;
@@ -192,8 +226,15 @@ export function CatalogDialog(props: Props) {
         <SearchField input={input} value={page.tab==="all" || density?page.query ?? "":""} shortcut
           label={density?msg("Поиск по объектам"):msg("Поиск по системе")}
           placeholder={shortSearch ? msg("Поиск") : density ? msg("Имя, файл или ID") : msg("Модуль, адрес запроса, таблица или класс")}
+          onPaste={e=>{
+            const fragment=stepFragment(e.clipboardData.getData("text/plain").trim());
+            if(!fragment)return;
+            e.preventDefault();
+            rememberCatalog();
+            location.hash=fragment;
+          }}
           change={query => density ? move({...page,query,pick:undefined},true)
-            : move({tab:"all",query:cleanSearch(query),project:page.project}, page.tab === "all" && !page.id)}
+            : move({tab:"all",query:cleanSearch(query),mode:query && page.mode==="source"?"source":undefined,project:page.project}, page.tab === "all" && !page.id)}
           onKeyDown={e => {
             if(e.nativeEvent.isComposing)return;
             if(e.key==="Enter" || (density && e.key==="ArrowDown")){
@@ -262,38 +303,6 @@ function Browser({ index, catalog, choose, page, move, input, submit, search:ope
     (trail?.back==="К модулю" || trail?.back==="К разбору запроса");
   const scope:Page={tab:page.tab,mode:page.mode,env:page.env,project:page.project,group:page.group,match:page.match,
     severity:page.severity,root:page.root,status:page.status,pick:page.pick};
-  const visit = (item: Item, line?: number, parent?:Item|WorkspaceLink, impact=false) => {
-    if(page.tab==="saved") keepRecentOrder(saved.recent);
-    edit({ recent:[item.id, ...saved.recent.filter(id => id !== item.id)].slice(0, 20) });
-    if (parent && "caller" in parent) {
-      move({tab:"all",link:parent.id,id:item.id,line:line?.toString()},false,
-        {back:"К связи",title:serviceTitle(parent),inspect:true});
-      return;
-    }
-    if (connection) {
-      move({tab:"all",link:connection.id,id:item.id,line:line?.toString()});
-      return;
-    }
-    if (parent || contextual) {
-      move({...scope,pick:parent?.id ?? page.pick,id:item.id,line:line?.toString(),impact:impact?"1":undefined},
-        false,parent ? {inspect:true,back:quality?"К риску":"К ресурсу",title:parent.label} : undefined);
-      return;
-    }
-    if (page.impact && page.type==="rpc_field" && item.type==="rpc_field") {
-      move({...page,id:item.id,access:undefined,line:undefined});
-      return;
-    }
-    if (page.tab==="all" && declaredModule(item) && page.query && !page.id) {
-      move({tab:"modules",id:item.id,query:page.query,project:page.project},false,
-        {back:"К результатам поиска",title:page.query});
-      return;
-    }
-    if (page.tab==="modules" && declaredModule(item)) {
-      move({...listPage(page),id:item.id,entryType:page.section});
-      return;
-    }
-    move({ ...(diagram ? {tab:"data",project:page.project,mode:"list"} : tree || density || page.tab === "map" || page.tab === "path" ? {tab:"all"} : page), id:item.id, line:line?.toString(), impact:undefined, consumer:undefined, impactDepth:undefined, review:undefined, access:undefined, job:undefined, sender:undefined, receiver:undefined, stage:undefined });
-  };
   const selected = page.id && catalog.nodes.get(page.id);
   const items = useMemo(() => {
     const all=[...catalog.nodes.values()];
@@ -324,9 +333,13 @@ function Browser({ index, catalog, choose, page, move, input, submit, search:ope
   const modules=page.tab==="modules";
   const local=modules || page.tab==="flows" || page.tab==="code" || page.tab==="saved";
   const search = local ? "" : page.query?.trim() ?? "";
+  const termKey=key+":alias:"+search.toLowerCase();
+  const [overrides,setOverrides]=useState(new Map<string,string>());
+  const alias=overrides.get(termKey) ?? readAlias(search,termKey);
+  const terms=useMemo(()=>searchTerms(search,alias),[search,alias]);
   const bookmarks=page.tab==="saved" ? saved : undefined;
   const recent=bookmarks && recentOrder(bookmarks.recent);
-  const results = useMemo(() => {
+  const direct = useMemo(() => {
     if (page.tab==="modules" || tree || quality || diagram || operations || connection || page.tab === "home" || page.tab === "map" || page.tab==="path") return [];
     if(bookmarks && recent) return [...new Set(page.section==="recent" ? [...recent,...bookmarks.pins] : [...bookmarks.pins,...recent])].flatMap(id=>{
       const item=catalog.nodes.get(id);
@@ -345,11 +358,63 @@ function Browser({ index, catalog, choose, page, move, input, submit, search:ope
     const filtered = page.tab === "all" && !page.app && !page.type && !page.severity ? items : items.filter(n => (page.tab === "all" || group(n) === page.tab) &&
       inScope(n, {appId:page.app}) && (!page.type || page.type === n.type) && (!page.severity || page.severity === n.severity));
     if (!search) return filtered;
-    return findItems(filtered,search,page.tab==="all" ? item=>moduleMatch(catalog,item,search) : undefined);
+    return findItems(filtered,search,page.tab==="all" ? item=>moduleMatch(catalog,item,search)+" "+(item.description ?? "") : undefined);
   }, [catalog, items, search, tree, quality, diagram, operations, connection, page.tab, page.app, page.type, page.severity, page.project, page.section, local, bookmarks, recent]);
   const searching=page.tab==="all" && !!search;
+  const alternative=useMemo(()=>searching && terms.length && (!direct.length || alias)
+    ? findAlternative(catalog,items,terms,page.app,page.type,page.severity)
+    : undefined,[searching,terms,direct,alias,items,page.app,page.type,page.severity,catalog]);
+  const results=useMemo(()=>alternative ? [...new Set([...direct,...alternative.hits])] : direct,[direct,alternative]);
   const list=useMemo(()=>searching && page.section ? results.filter(item=>group(item)===page.section) :
     results,[results,searching,page.section]);
+  const visit = (item: Item, line?: number, parent?:Item|WorkspaceLink, impact=false) => {
+    if(page.tab==="saved") keepRecentOrder(saved.recent);
+    edit({ recent:[item.id, ...saved.recent.filter(id => id !== item.id)].slice(0, 20) });
+    if (parent && "caller" in parent) {
+      move({tab:"all",link:parent.id,id:item.id,line:line?.toString()},false,
+        {back:"К связи",title:serviceTitle(parent),inspect:true});
+      return;
+    }
+    if (connection) {
+      move({tab:"all",link:connection.id,id:item.id,line:line?.toString()});
+      return;
+    }
+    if (parent || contextual) {
+      move({...scope,pick:parent?.id ?? page.pick,id:item.id,line:line?.toString(),impact:impact?"1":undefined},
+        false,parent ? {inspect:true,back:quality?"К риску":"К ресурсу",title:parent.label} : undefined);
+      return;
+    }
+    if (page.impact && page.type==="rpc_field" && item.type==="rpc_field") {
+      move({...page,id:item.id,access:undefined,line:undefined});
+      return;
+    }
+    if (page.tab==="all" && declaredModule(item) && page.query && !page.id) {
+      move({tab:"modules",id:item.id,query:alternative?.hits.includes(item)?alternative.term:page.query,project:page.project},false,
+        {back:"К результатам поиска",title:page.query});
+      return;
+    }
+    if (page.tab==="modules" && declaredModule(item)) {
+      move({...listPage(page),id:item.id,entryType:page.section});
+      return;
+    }
+    move({ ...(diagram ? {tab:"data",project:page.project,mode:"list"} : tree || density || page.tab === "map" || page.tab === "path" ? {tab:"all"} : page), id:item.id, line:line?.toString(), impact:undefined, consumer:undefined, impactEntry:undefined, impactDepth:undefined, impactLimit:undefined, review:undefined, access:undefined, job:undefined, sender:undefined, receiver:undefined, stage:undefined });
+  };
+  // Announce after typing stops. A status created with the message already
+  // inside it is skipped by some screen readers on the first empty search.
+  const inCode=searching && page.mode==="source";
+  const emptySearch=searching && !inCode && !list.length && !page.id;
+  const emptyNotice=useRef<HTMLDivElement>(null);
+  useEffect(()=>{
+    const notice=emptyNotice.current;
+    if (!notice || !emptySearch) return;
+    const timer=window.setTimeout(()=>{
+      notice.textContent=msg("Совпадений нет. Попробуйте часть пути или имя метода.");
+    },400);
+    return ()=>{
+      window.clearTimeout(timer);
+      notice.textContent="";
+    };
+  },[emptySearch,search]);
   const urlMatch=address(search);
   const ambiguousAddress=!!(urlMatch && list[0]?.type==="route" && list[1]?.type==="route" &&
     urlMatch(list[0].label) && urlMatch(list[1].label));
@@ -368,6 +433,7 @@ function Browser({ index, catalog, choose, page, move, input, submit, search:ope
   },[local, tree, quality, diagram, operations, page.tab, items]);
   useImperativeHandle(submit,()=>()=> {
     if (density)document.querySelector<HTMLButtonElement>('.density-cell[aria-pressed="true"]')?.focus();
+    else if (inCode)document.querySelector<HTMLButtonElement>(".code-results .lib-row")?.focus();
     else if (searching && list[0] && !ambiguousAddress && list[0].label!==list[1]?.label) {
       if (list.length===1 || urlMatch?.(list[0].label) || list[0].id===search ||
         list[0].label.toLowerCase()===search.toLowerCase()+"module") visit(list[0]);
@@ -389,7 +455,7 @@ function Browser({ index, catalog, choose, page, move, input, submit, search:ope
             connection ? move({tab:"map",mode:"links",project:connection.source,pick:connection.id}) : move(scope)}>
             <Icon name="left"/>{connection?msg("К связи"):quality?msg("К риску"):msg("К ресурсу")}</Button> :
           <Button variant="link" onClick={() => {
-            move(local ? listPage(page) : {...page,mode:page.tab==="data"?"list":page.mode,id:undefined, line:undefined, impact:undefined, consumer:undefined, impactDepth:undefined, review:undefined, access:undefined});
+            move(local ? listPage(page) : {...page,mode:page.tab==="data"?"list":page.mode,id:undefined, line:undefined, impact:undefined, consumer:undefined, impactEntry:undefined, impactDepth:undefined, impactLimit:undefined, review:undefined, access:undefined});
             if(local && history.state?.cursor?.result) return;
             requestAnimationFrame(()=>{
               const item=document.querySelector<HTMLButtonElement>('.lib-results [data-id="'+CSS.escape(page.id!)+'"]');
@@ -401,15 +467,16 @@ function Browser({ index, catalog, choose, page, move, input, submit, search:ope
             <Icon name="star"/><span>{pinLabel}</span></Button>}</div>
         {contextual && <div className="context-origin">
           <span>{connection?msg("Связи сервисов"):quality?msg("Качество"):msg("Инфраструктура")}</span><Icon name="right" size={14}/>
-          <strong>{parentLabel}</strong><Icon name="right" size={14}/><span>{page.impact?msg("Влияние"):page.line && selected && selected.type==="method"?msg("Исходный код"):step ?? msg("Карточка")}</span>
+          <strong>{parentLabel}</strong><Icon name="right" size={14}/><span>{page.impact?msg("Влияние"):page.line && selected && (selected.type==="method" || selected.type==="function")?msg("Исходный код"):step ?? msg("Карточка")}</span>
         </div>}
         {contextual && trail?.inspect && trail.distance>1 && <Button variant="link" className="context-prior"
           onClick={()=>window.history.back()}><Icon name="back"/>{msg("На шаг назад")}</Button>}
         {selected ? <Details index={index} key={selected.id} item={selected} choose={choose} openMember={(member,line)=>
-          move({tab:declaredModule(member)?"modules":"all",id:member.id,line:line?.toString()},false,{back:"К модулю",title:selected.label})} code={index.methods[selected.id]?.code} {...{visit,catalog,page}} move={detailMove} open={selectedRoute ? () => choose(selected.id, 0) : undefined}/>
+          move({tab:declaredModule(member)?"modules":"all",id:member.id,line:line?.toString()},false,{back:"К модулю",title:selected.label})} code={index.methods[selected.id]?.code || undefined} {...{visit,catalog,page}} move={detailMove} open={selectedRoute ? () => choose(selected.id, 0) : undefined}/>
           : <p>{msg("Объект отсутствует в этом снимке. Выберите другой результат.")}</p>}
       </div> : null;
   return <>
+    <div ref={emptyNotice} className="sr-only" aria-live="polite" aria-atomic="true"/>
     <div className="lib-tabs">{visible.map(([tab,label,icon]) =>
       <Button key={tab} aria-pressed={page.tab === tab} onClick={() => move({tab, project:page.project})}><Icon name={icon}/>{label}</Button>)}
       {!!hidden.length && <Select label={msg("Все разделы")} value="" onChange={e=>move({tab:e.target.value,project:page.project})}>
@@ -432,7 +499,7 @@ function Browser({ index, catalog, choose, page, move, input, submit, search:ope
       <Button variant="link" onClick={()=>returnToOrigin(trail)}><Icon name="left"/>{msg(trail.back)}</Button>
       <span title={trail.title}>{trail.title}</span><Icon name="right"/><strong>{section?.[1] ?? msg("Карточка")}</strong>
     </div>}
-    {density ? <Density {...{catalog,items,page,move,visit}}/> :
+    {page.tab==="home" && page.mode==="clients" ? <Clients {...{index,page,move,choose}}/> : density ? <Density {...{catalog,items,page,move,visit}}/> :
       tree ? <Files {...{catalog,page,move,visit}}/> :
       quality ? <QualityWorkspace page={scope} details={details} {...{catalog,move,visit,toggle}} pinned={saved.pins} projects={index.workspace?.projects.map(p=>p.id) ?? []}/> :
       operations ? <InfrastructureWorkspace page={contextual ? scope : page} details={details} {...{catalog,move,visit}}/> :
@@ -456,14 +523,14 @@ function Browser({ index, catalog, choose, page, move, input, submit, search:ope
           {page.tab==="data" && !page.id && <Button variant="outline" onClick={()=>move({tab:"data",project:page.project})}><Icon name="read"/>{msg("Схема БД")}</Button>}
           {index.workspace && <Select label={msg("Проект")} value={page.project ?? ""} onChange={e => move({ tab:page.tab, mode:page.mode, type:page.type, project:e.target.value,query:page.query })}>
             <option value="">{msg("Все проекты")}</option>
-            {index.workspace.projects.map(p => <option key={p.id} value={p.id}>{p.id}</option>)}
+            {index.workspace.projects.map(p => <option key={p.id} value={p.id}>{p.directory??p.id}</option>)}
           </Select>}
           {page.tab==="home" && (applications.length>1 || page.app) &&
             <Select label={msg("Приложение для HTTP и GraphQL")} value={page.app ?? ""} onChange={e=>move({...page,app:e.target.value,id:undefined,sample:undefined})}>
               <option value="">{msg("Все приложения")}</option>
               {applications.map(([id,label])=><option key={id} value={id}>{label}</option>)}
             </Select>}
-          {page.tab !== "home" && page.tab !== "quality" &&
+          {!inCode && page.tab !== "home" && page.tab !== "quality" &&
             <Select label={msg("Тип объекта")} value={page.type ?? ""} onChange={e => move({...page,type:e.target.value,id:undefined,section:undefined})}>
               <option value="">{msg("Все типы")}</option>{types.map(t => <option key={t} value={t}>{kinds[t] ?? t}</option>)}
             </Select>}
@@ -473,27 +540,72 @@ function Browser({ index, catalog, choose, page, move, input, submit, search:ope
         </div>
         {page.tab === "home" ? <Overview {...{ index, items, page, move, choose, visit, catalog, openSearch }}/> :
           <>
+            {searching && <Button variant="outline" aria-pressed={inCode} className="source-toggle"
+              onClick={()=>move({tab:"all",project:page.project,query:page.query,mode:inCode?undefined:"source"})}>
+              <Icon name="call"/>{inCode ? msg("Вернуться к объектам") : msg("Искать в коде")}</Button>}
+            {inCode ? <>
+              {!!terms.length && <div className="search-help"><div>{msg("Поиск по термину в коде")}
+                {terms.map(term=><Button key={term} variant="outline" onClick={()=>move({...page,query:term,id:undefined,line:undefined})}>{term}</Button>)}
+              </div></div>}
+              <CodeSearch key={search} {...{catalog,index,items,visit}} query={search}/>
+            </> : <>
+            {searching && !page.id && !page.type && !page.section && !page.app && !!index.clients?.length && <SearchClients {...{index,page,move}}/>}
             {searching && <SearchGroups {...{results,page,move}}/>}
-            {searching && !list.length && <p className="no-search-result" role="status">{msg("Совпадений нет. Попробуйте часть пути или имя метода.")}</p>}
+            {searching && <SearchHelp key={termKey} page={page} items={list} terms={terms} alias={alias} used={alternative?.term}
+              focus={()=>input.current?.focus()} move={move} save={value=>{
+                const term=cleanSearch(value);
+                setOverrides(new Map(overrides).set(termKey,term));
+                try {if(term)localStorage.setItem(termKey,term);else localStorage.removeItem(termKey);} catch { /* Session-only fallback */ }
+              }}/>}
+            {searching && !list.length && <p className="no-search-result">{msg("Совпадений нет. Попробуйте часть пути или имя метода.")}</p>}
             {!list.length && (page.query || page.type || page.severity || page.project || page.app) &&
-              <Button variant="link" onClick={() => move({tab:page.tab})}>{msg("Сбросить фильтры")}</Button>}
+              <Button variant="link" onClick={() => {move({tab:page.tab});input.current?.focus();}}>{msg("Сбросить фильтры")}</Button>}
             {ambiguousAddress && <p className="lib-scope">{msg("Подходят несколько маршрутов. Сверьте метод, проект и путь.")}</p>}
             {!ambiguousAddress && search && list[0] && list[0].label===list[1]?.label &&
               <p className="lib-scope">{msg("Несколько объектов с таким именем. Выберите проект и файл в списке.")}</p>}
             {(!searching || !!list.length) && <Results project={index.workspace?undefined:index.project}
               hint={searching ? item=>{
-                const match=moduleHint(catalog,item,search);
-                if(match) return msg("Совпадение")+" · "+match;
+                const match=moduleHint(catalog,item,alternative?.hits.includes(item) ? alternative.term : search);
+                const scope=moduleOverview(catalog,item);
+                if(match || scope)return [match && msg("Совпадение")+" · "+match,scope].filter(Boolean).join(" · ");
+                if(item.type==="table")return [item.clickhouse && "ClickHouse",item.storage?.schema,item.storage?.model].filter(Boolean).join(" · ") || undefined;
                 if(item.type==="route" && urlMatch?.(item.label) && !item.label.toLowerCase().includes(search.toLowerCase()))
                   return msg("Подходит по шаблону пути. Проверьте метод и проект.");
                 return undefined;
               } : undefined}
               key={JSON.stringify([page.severity,page.app,page.query,page.section,page.type])} items={list} visit={visit} selected={page.id} pins={saved.pins}/>}
+            </>}
           </>}
       </div>}
       {details}
     </div>}
   </>;
+}
+
+function findAlternative(catalog:CatalogIndex,items:Item[],terms:string[],app?:string,type?:string,severity?:string) {
+  const scoped=items.filter(n=>inScope(n,{appId:app}) && (!type || type===n.type) && (!severity || n.severity===severity));
+  for (const term of terms) {
+    // Skip a full sort for each missing term in a large workspace.
+    const lower=term.toLowerCase();
+    const parts=lower.split(/\s+/);
+    const candidates=scoped.filter(n=>{
+      const text=[n.label,n.name,n.file,n.app,n.description,moduleMatch(catalog,n,term)].join(" ").toLowerCase();
+      return parts.every(t=>text.includes(t));
+    });
+    const hits=findItems(candidates,term,n=>moduleMatch(catalog,n,term)+" "+(n.description??""));
+    if(hits.length) {
+      // A user describing a feature needs an entrance before its DTO or test.
+      // Keep exact names, paths and identifiers ahead of this preference.
+      const priority=(n:Item)=>n.label.toLowerCase()===lower || n.id===term ? 4 :
+        declaredModule(n) ? 3 : isOperation(n.type) ? 2 : n.type==="method" ? 1 : 0;
+      return {term,hits:hits.sort((a,b)=>priority(b)-priority(a))};
+    }
+  }
+}
+
+function readAlias(query:string,key:string) {
+  if (!query) return;
+  try {return localStorage.getItem(key) ?? undefined;} catch {return;}
 }
 
 function SearchGroups({results,page,move}:{results:Item[];page:Page;move:Move}) {
@@ -513,6 +625,74 @@ function SearchGroups({results,page,move}:{results:Item[];page:Page;move:Move}) 
 }
 
 type Visit = (item: Item, line?: number, via?:WorkspaceLink) => void;
+function CallSites({catalog,project,visit,http=false}:{catalog:CatalogIndex;project?:string;visit:Visit;http?:boolean}) {
+  const sites=useMemo(()=>{
+    const result=new Map<string,{owner:Item;topic:Item;line:number}>();
+    for (const edge of catalog.edges) {
+      if (!(http ? edge.httpBoundary : edge.kafkaPublisher)) continue;
+      const owner=catalog.nodes.get(edge.from),topic=catalog.nodes.get(edge.to);
+      if (!owner || !topic || (project && owner.project!==project)) continue;
+      for (const line of edge.lines ?? []) result.set((owner.file ?? owner.id)+":"+line,{owner,topic,line});
+    }
+    return [...result.values()];
+  },[catalog,project,http]);
+  const [show,setShow]=useState(false);
+  if (!sites.length) return null;
+  return <details className={http ? "http-sites" : "kafka-sites"} onToggle={e=>setShow(e.currentTarget.open)}>
+    <summary>{http ? msg("HTTP без установленного адресата") : msg("Места отправки в Kafka")} · {sites.length}</summary>
+    <p>{http ? msg("Atlas нашёл вызов, но не смог определить адрес или параметры. Откройте строку вызова, чтобы проверить их.") : msg("Здесь учитываются строки отправки в исходниках. В связях сервисов учитываются настроенные переходы к получателям.")}</p>
+    {show && <div>{sites.map(({owner,topic,line})=><Button key={owner.id+":"+line} className="lib-row"
+      title={msg("Открыть файл отправителя")} onClick={()=>visit(owner,line)}>
+      <span>{owner.label}<small>{owner.project} · {topic.label}{!http && " · L"+line}</small></span><Icon name="file"/>
+    </Button>)}</div>}
+  </details>;
+}
+
+function RecordedRequests({index,page,choose}:{index:RequestIndex;page:Page;choose:Choose}) {
+  const roots=new Map(index.runtimePaths?.filter(p=>p.parent===-1).map(p=>[p.edge,p]));
+  const rows=index.routes.flatMap(route=>{
+    if ((page.project && page.project!==route.project) || (page.app && page.app!==route.app?.id)) return [];
+    return route.handlers.flatMap(handler=>{
+      const observed=handler.observations && roots.get(handler.edgeIds[0]);
+      return observed ? [{route,handler,observed}] : [];
+    });
+  });
+  if (!rows.length) return null;
+  return <section className="recorded-requests">
+    <h3><Icon name="play" size={16}/>{rows.every(r=>r.observed.test) ? msg("Запросы из тестового запуска") : msg("Запросы из журнала")}</h3>
+    <p>{msg("Выберите запрос, чтобы увидеть, до каких методов он дошёл. Число показывает, сколько раз запускался обработчик.")}</p>
+    <div>{rows.map(({route,handler,observed})=><Button key={handler.edgeIds[0]} className="lib-row"
+      onClick={()=>choose(route.id,0,undefined,handler.target)}>
+      <span>{route.label}<small>{[route.project,handler.label,observed.test && msg("Тест")].filter(Boolean).join(" · ")}</small></span>
+      <b>× {observed.count}</b><Icon name="right"/>
+    </Button>)}</div>
+  </section>;
+}
+
+function CallSummary({links,move,project}:{links:WorkspaceLink[];move:Move;project?:string}) {
+  const groups=[
+    ["linked",links.some(l=>l.automatic) && !links.some(l=>l.status==="linked" && !l.automatic) ?
+      msg("Найдено автоматически по коду") : msg("Найден обработчик")],["external",msg("Внешний сервис")],
+    ["unresolved",msg("Проверить получателя")],["ambiguous",msg("Несколько адресатов")],
+    ["incompatible",msg("Пути не совпадают")],
+  ] as const;
+  return <section className="call-summary" aria-label={msg("Связи сервисов")}>
+    <b>{msg("Связи сервисов")} · {links.length}</b>
+    {groups.map(([status,title])=>{
+      const matches=links.filter(l=>l.status===status);
+      if (!matches.length) return null;
+      const first=matches[0];
+      const review=!["linked","external"].includes(status);
+      return <Button key={status} data-review={review} onClick={()=>move(matches.length===1 ?
+        {tab:"map",mode:"links",project:project ?? first.source,pick:first.id} :
+        {tab:"map",mode:"calls",project,status})}>
+        <Icon name={review?"warn":status==="linked"?"path":"external"} size={16}/>
+        <span>{title} · {matches.length}</span><Icon name="right" size={14}/>
+      </Button>;
+    })}
+  </section>;
+}
+
 function Overview({ index, items, page, move, visit, choose, catalog, openSearch }: {
   openSearch?:()=>void;
   index: RequestIndex; items: Item[]; page: Page; move: Move; visit: Visit; choose: Choose; catalog: CatalogIndex;
@@ -522,7 +702,7 @@ function Overview({ index, items, page, move, visit, choose, catalog, openSearch
   const scoped = workspace?.links.filter(l => !page.project || involvesProject(l,page.project)) ?? [];
   const needle = page.match?.trim().toLowerCase();
   const links = scoped.filter(l => (!page.status || l.status === page.status) &&
-    (!needle || [l.operation, l.source, l.destination, l.applications?.from, l.applications?.to, l.client, l.channel?.group, l.channel?.cluster, l.site.file, l.server?.file].some(s => s?.toLowerCase().includes(needle))));
+    (!needle || [l.operation, l.caller, l.addressConflict?.operation, l.addressConflict?.site.file, l.configuration?.variable, l.source, l.destination, l.applications?.from, l.applications?.to, l.client, l.channel?.group, l.channel?.cluster, l.site.file, l.server?.file].some(s => s?.toLowerCase().includes(needle))));
   const packages = workspace?.packages?.filter(p => !page.project || [p.consumer,p.provider].includes(page.project)) ?? [];
   const scopedItems = useMemo(() => page.app ? items.filter(n => inScope(n, {appId:page.app})) : items, [items,page.app]);
   const counts = useMemo(() => countByType(scopedItems), [scopedItems]);
@@ -563,7 +743,7 @@ function Overview({ index, items, page, move, visit, choose, catalog, openSearch
       <div className="lib-scope" role="status"><Icon name="warn"/>
         <div><strong>{msg("HTTP-маршрутов нет")}</strong>{msg("Для поиска соседних проектов запустите")+" "}<code>atlas scan</code>{" "+msg("в общей папке. Для одного проекта выберите его папку через")+" "}<code>--path</code>.</div>
       </div>}
-    {!workspace && (!groupCount("file") || !catalog.stacks?.length) && <div className="lib-scope" role="status">
+    {!workspace && !index.clients && (!groupCount("file") || !catalog.stacks?.length) && <div className="lib-scope" role="status">
       <Icon name="file"/><div>{!groupCount("file") ? <><strong>{msg("Файлов для анализа нет")}</strong>{msg("Проверьте корневую папку и исключения, затем повторите сканирование.")}</> :
         <><strong>{msg("NestJS не обнаружен")}</strong>{msg("Анализ маршрутов ограничен. Откройте файлы и доступные ресурсы проекта.")}</>}</div>
       {!!groupCount("file") && <Button variant="outline" onClick={()=>move({tab:"code",type:"file"})}>{msg("К файлам")}</Button>}
@@ -571,8 +751,9 @@ function Overview({ index, items, page, move, visit, choose, catalog, openSearch
     {workspace && page.project && !projects.length && <div className="lib-scope" role="status">{msg("Этого проекта нет в отчёте.")}<Button variant="link" onClick={()=>move({tab:"home"})}>{msg("Все проекты")}</Button>
     </div>}
     {page.app && <p className="lib-scope-note">{msg("Приложение выбрано для HTTP и GraphQL. Остальные показатели относятся ко всему проекту.")}</p>}
+    {showStart && workspace && !page.project && <ScanScope {...{index,workspace,move}}/>}
     {showStart && <StartHere {...{page,move}} items={scopedItems}
-      workspace={!!workspace} search={openSearch}/>}
+      clients={index.clients?.some(c=>!page.project || c.project===page.project)} workspace={!!workspace} search={openSearch}/>}
     <div className="lib-stats">
       {metrics.map(([tab,type,label,icon])=>{
         const count=type==="module" ? moduleCount : groupCount(type);
@@ -583,6 +764,11 @@ function Overview({ index, items, page, move, visit, choose, catalog, openSearch
         </Button>;
       })}
     </div>
+    {showStart && !!index.runtimePaths?.length && <RecordedRequests {...{index,page,choose}}/>}
+    {showStart && !!scoped.length && <CallSummary links={scoped} move={move} project={page.project}/>}
+    {showStart && !page.app && <><CallSites catalog={catalog} project={page.project} visit={visit}/>
+      <CallSites http catalog={catalog} project={page.project} visit={visit}/></>}
+    {showStart && workspace && <LinkSetup workspace={workspace} links={scoped} page={page} move={move}/>}
     {showStart && <div className="dashboard-explore">
       <RequestPreview {...{index,page,move,choose}} project={page.project} hasEntries={routes.length>0}/>
       {!!items.length && <div className="more-questions">
@@ -664,7 +850,8 @@ function Overview({ index, items, page, move, visit, choose, catalog, openSearch
             <Icon name={p.status === "match" ? "check" : "file"}/>
             <span>{p.consumer} → {p.provider}
               <small>{p.status==="conflict" && p.packageVersion ? msg("Конфликт версий зависимости") : ({match:msg("Совпадают"),mismatch:msg("Версии различаются"),conflict:msg("Конфликт package.json и lock-файла"),unknown:msg("Версия не подтверждена")})[p.status]}</small>
-              <small>{msg("Запрошено")+" "}{p.requested} · lock {p.installed ?? "—"}{" "+msg("· исходники")+" "}{p.version}</small>
+              <small>{msg("Запрошено")+" "}{p.requested} · {p.lockfile??"lock"} {p.installed ?? "—"}{" "+msg("· исходники")+" "}{p.version}</small>
+              {p.staleNpm && <small>{msg("Устаревшая версия в package-lock.json")} · {p.staleNpm}</small>}
               {p.packageVersion && <small>{msg("Установлено ·")+" "}{p.packageVersion}</small>}
               {!!p.candidates && <small>{msg("Подтверждено адресов")+" "}{p.resolved}{" "+msg("из")+" "}{p.candidates}</small>}
             </span><Icon name="right"/></Button>)}
@@ -673,7 +860,7 @@ function Overview({ index, items, page, move, visit, choose, catalog, openSearch
           <h3>{msg("Состав системы")}</h3>
           {projects.map(p => <Button key={p.id} className="lib-row" onClick={() => move({ tab:"code",project:p.id })}>
             <Icon name={p.role === "contracts" ? "file" : "handler"}/>
-            <span>{p.id}<small title={[p.commit,p.revision].filter(Boolean).join(" · ")}>{p.available
+            <span>{p.directory??p.id}<small title={[p.commit,p.revision].filter(Boolean).join(" · ")}>{p.available
               ? ["HTTP "+p.routes, (msg("Файлов")+" ")+p.files.toLocaleString(locale), p.version && "v"+p.version].filter(Boolean).join(" · ")
               : msg("Недоступен")}</small></span>
             <Icon name="right"/></Button>)}
@@ -748,7 +935,7 @@ function Details({ index, item, visit, catalog, open, page, move, code, choose, 
   const displayName=(node:Item)=>contextual && node.type==="file" ? node.name ?? node.label :
     contextual && node.type==="risk" ? riskTitle(node) : node.label;
   const view = page.impact ? "impact" : "connections";
-  const destination=view==="connections" && (item.type==="method" || item.type==="file") && page.line && /^[1-9]\d*$/.test(page.line)
+  const destination=view==="connections" && (item.type==="method" || item.type==="function" || item.type==="file") && page.line && /^[1-9]\d*$/.test(page.line)
     ? Number(page.line) : item.line;
   const setView = (next:string) => move({...page,impact:next === "impact" ? "1" : undefined,access:undefined});
   const [limit, setLimit] = useState(20);
@@ -774,12 +961,17 @@ function Details({ index, item, visit, catalog, open, page, move, code, choose, 
     <span className="lib-type">{kinds[item.type] ?? item.type}</span>
     {item.project && <span className="catalog-project">{item.project}</span>}
     <h2>{displayName(item)}</h2>
+    {item.serviceReference && <p className="lib-scope">{msg("Здесь сервис используется. Его реализация в исходниках не найдена.")}</p>}
     {file && !item.schema && <p>{file}{destination && " · L" + destination}</p>}
     {item.schema && <p className="ia-schema">{[item.file && item.file+" · L"+item.line,item.schema.version && (msg("Версия")+" ")+item.schema.version,
       item.schema.output && (msg("Ответ")+" ")+item.schema.output,item.schema.tag && msg("Поле #")+item.schema.tag,
       item.type==="rpc_field" && item.detail].filter(Boolean).join(" · ")}</p>}
+    {view==="connections" && item.type==="scheduled_job" && item.ops && <p className="lib-scope-note">
+      {[scheduleSummary(item.ops,locale),item.ops.expression,item.ops.timeZone || msg("Часовой пояс неизвестен")].filter(Boolean).join(" · ")}
+      <br/>{msg("Расписание задано в коде. Фактический запуск проверьте по журналу задачи.")}
+    </p>}
     {view==="connections" && <>
-    {item.type === "method" && <SourcePreview key={page.line} item={item} line={page.line} revision={catalog.revision}
+    {(item.type==="method" || item.type==="function") && <SourcePreview key={page.line} item={item} line={page.line} revision={catalog.revision}
       file={item.project ? catalog.previewFiles?.[item.project] : undefined} code={code}/>}
     {declaredModule(item) && <ModuleEntries index={index} catalog={catalog} module={item} {...{page,move}}
       open={(id,handler,via)=>choose(id,0,item,handler,via)} visit={openMember}/>}
@@ -811,7 +1003,7 @@ function Details({ index, item, visit, catalog, open, page, move, code, choose, 
       <Button aria-pressed={view === "connections"} onClick={() => setView("connections")}>{msg("Связи")}</Button>
       <Button aria-pressed={view === "impact"} onClick={() => setView("impact")}>{msg("Что затронет")}</Button>
     </div>
-    {view==="impact" ? <Impact {...{catalog,item,page,move,visit}}/> : <>
+    {view==="impact" ? <Impact {...{index,choose,catalog,item,page,move,visit}}/> : <>
       {item.type==="test" && <p>{msg("Статические связи. Данных о запуске и покрытии нет.")}</p>}
       {item.type==="rpc_contract" && <section className="ia-fields">
         <h3>{msg("Поля ответа")}</h3>

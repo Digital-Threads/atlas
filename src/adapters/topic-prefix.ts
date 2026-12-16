@@ -20,6 +20,15 @@ export function prefixedTopic(input:Node|undefined,files:Map<SourceFile,string>)
   const suffix=value.getRight();
   if(!Node.isStringLiteral(suffix) || !/^[\w.-]+$/.test(suffix.getLiteralText()))return;
   const left=constant(value.getLeft());
+  if (left && Node.isBinaryExpression(left)) {
+    if (![SyntaxKind.BarBarToken,SyntaxKind.QuestionQuestionToken].includes(left.getOperatorToken().getKind()) ||
+      !Node.isStringLiteral(left.getRight()) || left.getRight().getText().length!==2) return;
+    const source=left.getLeft();
+    const key=source.getText().match(/^process\.env\.([A-Z][A-Z0-9_]*)$/)?.[1];
+    if (!key || source.getFirstDescendantByKind(SyntaxKind.Identifier)?.getSymbol()?.getDeclarations()
+      .some(n=>!n.getSourceFile().isDeclarationFile())) return;
+    return {key,suffix:suffix.getLiteralText()};
+  }
   if(!left || !Node.isCallExpression(left) || left.getArguments().length)return;
   const fn=declaration(left.getExpression());
   if(!fn || !Node.isFunctionDeclaration(fn) || fn.isAsync() || fn.isGenerator() || fn.getParameters().length)return;

@@ -71,7 +71,8 @@ function Explorer(props: DataProps) {
       if (!page.status) return true;
       if (!item.migration) return item.type===page.status;
       if (page.status==="rollback") return item.migration.rollback==="detected";
-      return forward(item).some(o=>matches(o,page.status));
+      return forward(item).some(o=>matches(o,page.status) &&
+        (!page.root || (o.table && historyTable(catalog,item,o.table)?.id===page.root)));
     });
     return page.direction==="desc" ? filtered.reverse() : filtered;
   },[catalog,list,page.project,page.root,page.status,page.direction,search]);
@@ -117,6 +118,7 @@ function Explorer(props: DataProps) {
             <optgroup label={msg("При применении")}>
               <option value="removed">{msg("С удалением")}</option><option value="create">{msg("Создание")}</option>
               <option value="alter">{msg("Изменение")}</option><option value="index">{msg("Индексы")}</option>
+              <option value="insert">{msg("Добавление записей")}</option>
               <option value="unknown">{msg("Не распознано")}</option>
             </optgroup>
             <option value="rollback">{msg("С описанным откатом")}</option>
@@ -171,15 +173,18 @@ function Migration({ catalog, page, move, item }: DataProps & { item: Item }) {
     {warnings>0 && <div className="data-warning"><Icon name="warn"/>{msg("Операций с удалением данных или структур ·")+" "}{warnings}</div>}
     {!ops.length && <p className="data-note">{phase==="up" ? msg("Операции применения не найдены.") :
       facts.rollback==="empty" ? msg("Раздел отката пуст.") : facts.rollback==="missing" ? msg("В этом файле не найден раздел отката.") : msg("Не удалось определить команды отката.")}</p>}
+    {phase==="up" && ops.some(op=>op.action==="insert") &&
+      <p className="data-note">{msg("Здесь показан код миграции. Применялась ли она к базе, можно проверить в журнале миграций.")}</p>}
     <ol className="data-steps" key={phase}>
       {ops.map((op,i)=>{
         const table = op.table && historyTable(catalog,item,op.table);
         return <li key={i} className={removed(op)?"is-removal":""}>
           <span className="data-number">{i+1}</span>
-          <div className="data-op">
+          <div className={page.root && table && table.id===page.root && matches(op,page.status) ? "data-op is-target" : "data-op"}>
             <div><span className="data-action">{op.change==="add" ? msg("Добавление") : op.change==="rename" ? msg("Переименование") : actions[op.action]}</span>{op.kind && " · "+kinds[op.kind]}<small>L{op.line}</small></div>
             {op.kind && <strong>{op.name ?? (op.kind==="table" ? op.table : undefined) ?? msg("Имя неизвестно")}</strong>}
-            {op.columns?.length ? <small>{op.columns.join(", ")}</small> : null}
+            {op.columns?.length ? <small>{op.action==="insert" && <b>{msg("Заполняемые поля")} · </b>}{op.columns.join(", ")}</small> : null}
+            {op.skipConflict && <small>{msg("При конфликте ключей существующая запись останется без изменений.")}</small>}
             {op.table && (table ? <Button variant="link" onClick={()=>move({tab:"data",root:table.id,project:item.project})}>
               <Icon name="read"/>{op.kind==="table" ? msg("На схеме") : op.table}<Icon name="right" size={14}/></Button>
               : <small>{op.kind!=="table" && op.table+" · "}{msg("Таблица не найдена на схеме")}</small>)}

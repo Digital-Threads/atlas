@@ -28,6 +28,14 @@ workspaceCommand.command("compare <before> <after>")
       console.log(change.file+" L"+change.line,change.client,"·",label(change.from),"→",label(change.to));
     }
   });
+workspaceCommand.command("setup")
+  .description("Review HTTP destinations from discovery or reuse verified rules in future scans")
+  .option("-p, --path <directory>", "discovery root", ".")
+  .option("-o, --output <directory>", "report relative to the root", ".atlas")
+  .option("--from <file>", "import verified bindings and channels from this workspace")
+  .option("--replace", "replace existing local rules when importing")
+  .option("--accept <numbers>", "confirm specific numbered suggestions, e.g. 1,3")
+  .action(async options=>(await import("./workspace-setup.js")).setupWorkspace(options));
 workspaceCommand.command("check")
   .description("Validate workspace membership and declared bindings without scanning or writing a graph")
   .requiredOption("--workspace <file>", "workspace YAML file")
@@ -110,7 +118,24 @@ program.command("scan")
         (russian ? " · с HTTP-маршрутами " : " · with HTTP routes ")+projects.filter(p=>p.routes>0).length);
       if(options.workspace)console.log((russian ? "Состав задан в " : "Project list from ")+options.workspace+(russian ? ". Для поиска соседних проектов запустите atlas scan без --workspace." : ". Run atlas scan without --workspace to discover adjacent projects."));
       console.log("Workspace", revision.slice(0, 12), "· linked", links.filter(l => l.status === "linked").length, "of", links.length);
-      const pending=links.filter(l=>l.review && l.protocol==="http");
+      const inferred=links.filter(l=>l.automatic).length;
+      if(inferred)console.log(russian?"Из них по коду, без проверки адреса при запуске ·":"Inferred from source, runtime address unverified ·",inferred);
+      const review=links.filter(l=>l.status!=="external" && l.status!=="linked");
+      if(review.length)console.log(russian?"Требуют проверки ·":"Needs review ·",review.length,russian?"→ Карта → Связи сервисов":"→ Map → Service links");
+      const {localRules,proposals}=result.graph.workspace;
+      if (localRules) console.log(".atlas/links.json ·",result.graph.workspace.environment,
+        "·",localRules.bindings,"HTTP/RPC ·",localRules.channels,russian ? "каналов · пропущено" : "channels · skipped",localRules.skipped);
+      if (proposals?.length) console.log((russian ? "Предложений по связям · " : "Suggested rules · ")+proposals.length+
+        (russian ? ". Проверить без YAML → " : ". Review without YAML → ")+"atlas workspace setup");
+      const conflicts=links.filter(l=>l.addressConflict);
+      const external=links.filter(l=>l.status==="external").length;
+      if (external) console.log(russian ? "Внешние вызовы по настройкам ·" : "Configured external calls ·",external);
+      for (const link of conflicts) {
+        const {operation,site}=link.addressConflict!;
+        console.log(russian ? "Пути не совпадают ·" : "Path mismatch ·",link.operation,link.site.file+"#"+link.site.startLine,
+          "↔",operation,site.file+"#"+site.startLine);
+      }
+      const pending=links.filter(l=>l.review && !l.addressConflict && l.protocol==="http");
       if (pending.length) {
         const configs=pending.filter(l=>l.configuration).length;
         console.log((russian ? "Проверить HTTP · адрес из кода " : "Review HTTP calls · host in code ")+(pending.length-configs)+
@@ -199,16 +224,17 @@ program.command("impact")
   .option("-p, --path <path>", "project root", ".")
   .option("-o, --output <path>", "Atlas output directory relative to the project", ".atlas")
   .option("--project <id>", "only show consumers in this workspace member")
+  .option("--all-entries", "one example per reachable entry and kind, ignoring depth and path limits")
   .option("--depth <n>", "maximum relationship depth (1–32)", "12")
   .option("--limit <n>", "maximum returned paths (1–1000)", "200")
   .option("--format <format>", "json or markdown", "json")
-  .action(async ({ id, path, output, project, depth, limit, format }) => {
+  .action(async ({ id, path, output, project, depth, limit, allEntries, format }) => {
     if (!["json", "markdown"].includes(format)) throw new Error("Use --format json or --format markdown.");
     if (!Number.isInteger(+depth) || +depth < 1 || +depth > 32 || !Number.isInteger(+limit) || +limit < 1 || +limit > 1000) {
       throw new Error("Use --depth 1–32 and --limit 1–1000.");
     }
     const { loadGraph, buildCatalog, indexCatalog, getImpact, impactMarkdown } = await import("../index.js");
-    const result = getImpact(indexCatalog(buildCatalog(await loadGraph(path, output))), id, { project, depth: +depth, limit: +limit });
+    const result = getImpact(indexCatalog(buildCatalog(await loadGraph(path, output))), id, { project, depth: +depth, limit: +limit, allEntries });
     console.log(format === "markdown" ? impactMarkdown(result) : JSON.stringify(result, null, 2));
     if (result.status === "not_found") process.exitCode = 1;
   });

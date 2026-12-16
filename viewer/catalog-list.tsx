@@ -13,7 +13,7 @@ type Saved = {pins:string[]; recent:string[]};
 type Visit = (item:Item)=>void;
 type Props = {
   items: Item[]; page:Page; move:(page:Page,replace?:boolean)=>void; visit:Visit;
-  projects?:{id:string}[]; project?:string; title:string; applications:string[][];
+  projects?:{id:string;directory?:string}[]; project?:string; title:string; applications:string[][];
   saved: Saved; edit:(change:Partial<Saved>)=>void;
 };
 
@@ -114,7 +114,7 @@ export function CatalogList({items,page,move,visit,projects,project,title,applic
           }}/>
         {projects && <Select label={msg("Проект")} value={page.project ?? ""} onChange={e=>move({...base,project:e.target.value,app:undefined})}>
           <option value="">{msg("Все проекты")}</option>
-          {projects.map(p=><option key={p.id} value={p.id}>{p.id}</option>)}
+          {projects.map(p=><option key={p.id} value={p.id}>{p.directory??p.id}</option>)}
           {page.project && !projects.some(p=>p.id===page.project) && <option value={page.project}>{page.project}{" "+msg("· нет в отчёте")}</option>}
         </Select>}
         <Select label={msg("Тип объекта")} value={page.type ?? ""} onChange={e=>changeType(e.target.value)}>
@@ -172,13 +172,13 @@ export function Results({items,visit,selected,pins,project,saved,empty,summary,h
       const origin=n.project ?? project;
       return <Button key={n.id} data-id={n.id} aria-pressed={n.id===selected}
         onClick={e=>{e.currentTarget.focus({preventScroll:true});visit(n);}}>
-        {summary ? <Icon name="box" size={19}/> : <span className={"lib-type "+(n.severity ?? "")}>{n.severity ? severity[n.severity] : n.type==="module" && !declaredModule(n) ? msg("Ссылка на модуль") : kinds[n.type] ?? n.type}</span>}
+        {summary ? <Icon name="box" size={19}/> : <span className={"lib-type "+(n.severity ?? "")}>{n.severity ? severity[n.severity] : n.serviceReference ? msg("Ссылка на сервис") : n.type==="module" && !declaredModule(n) ? msg("Ссылка на модуль") : kinds[n.type] ?? n.type}</span>}
         <span className="catalog-result">
           <strong>{n.type==="file" ? n.name || n.label : n.label}</strong>
           {n.grpc && <small>gRPC · {n.grpc.service}.{n.grpc.rpc}</small>}
-          {why && <small className="match-reason">{why}</small>}
           {summary && <small className="module-summary">{summary(n)}</small>}
           <small>{origin && <span className="catalog-project">{origin}</span>}{" "}{path || (n.type==="folder" ? n.label : msg("Файл не указан"))}</small>
+          {why && <small className="match-reason">{why}</small>}
         </span>
         {(pinned || saved) && <span className="catalog-mark"><Icon name={pinned?"star":"clock"} size={16}/>
           <span className="sr-only">{pinned?msg("В закладках"):msg("Недавний объект")}</span></span>}

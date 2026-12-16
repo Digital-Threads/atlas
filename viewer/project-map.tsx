@@ -7,7 +7,7 @@ import type { CatalogIndex, Item } from "../src/core/impact";
 import type { WorkspaceSnapshot, WorkspaceLink } from "../src/core/types";
 import type { Page } from "./catalog";
 import { Icon } from "./icon";
-import { Button, SearchField } from "./ui";
+import { Button, SearchField, Select } from "./ui";
 import { declaredModule, statuses } from "./labels";
 import "./project-map.css";
 
@@ -28,7 +28,7 @@ function inventory(ws:WorkspaceSnapshot,catalog:CatalogIndex) {
   const groups=new Map(ws.projects.map(p=>[p.id,new Map<string,Item[]>()]));
   for(const node of catalog.nodes.values()){
     const group=node.project && groups.get(node.project);
-    if(!group || (node.type==="module" && !declaredModule(node)))continue;
+    if(!group || node.serviceReference || (node.type==="module" && !declaredModule(node)))continue;
     let list=group.get(node.type);
     if(!list)group.set(node.type,list=[]);
     list.push(node);
@@ -117,19 +117,58 @@ export function MessageMatches({catalog,links,move,compact=false,project}:{
   </div>;
 }
 
+export function CallList({workspace,page,move}:{workspace:WorkspaceSnapshot;page:Page;move:Move}) {
+  const input=useRef<HTMLInputElement>(null);
+  const scope=workspace.links.filter(l=>!page.project || involvesProject(l,page.project));
+  const term=page.match?.trim().toLowerCase();
+  const automatic=scope.filter(l=>l.automatic).length;
+  const matches=scope.filter(l=>(!page.status || (page.status==="automatic"?!!l.automatic:page.status===l.status)) &&
+    (!term || [serviceTitle(l),l.caller,l.operation,l.client,l.site.file,l.server?.file,l.channel?.group]
+      .some(label=>label?.toLowerCase().includes(term))));
+  const max=Math.max(30,Number(page.at)||0);
+  return <section className="call-list lib-content">
+    <Button variant="link" onClick={()=>move({tab:"map",mode:"projects",project:page.project})}><Icon name="back"/>{msg("Карта проектов")}</Button>
+    <h2>{msg("Связи сервисов")} · {page.project || msg("Все проекты")}</h2>
+    <p>{workspace.environment} · {workspace.localRules?".atlas/links.json":workspace.discovered===undefined?"atlas.workspace.yaml":msg("Без локальных правил")}</p>
+    <div className="call-filters">
+      <SearchField input={input} label={msg("Поиск связи")} placeholder={msg("Метод, клиент или файл")} value={page.match??""}
+        change={match=>move({...page,at:undefined,match},!!page.match)}/>
+      <Select label={msg("Проект")} value={page.project??""} onChange={e=>move({...page,project:e.target.value,status:undefined,at:undefined})}>
+        <option value="">{msg("Все проекты")}</option>
+        {workspace.projects.map(p=><option key={p.id} value={p.id}>{p.directory??p.id}</option>)}
+      </Select>
+      <Select label={msg("Статус связи")} value={page.status??""} onChange={e=>move({...page,status:e.target.value,at:undefined})}>
+        <option value="">{msg("Все статусы")}</option>
+        {!!automatic && <option value="automatic">{msg("Найдено автоматически по коду")} · {automatic}</option>}
+        {[...new Set(scope.map(l=>l.status))].map(s=><option key={s} value={s}>{statuses[s]} · {scope.filter(l=>l.status===s).length}</option>)}
+      </Select>
+    </div>
+    <p role="status">{msg("Найдено")} · {matches.length} {msg("из")} {scope.length}</p>
+    {matches.slice(0,max).map(link=><Button className="lib-row" key={link.id} onClick={()=>move({
+      tab:"map",mode:"links",pick:link.id,project:page.project??link.source})}>
+      <span><strong>{serviceTitle(link)}</strong><small>{link.operation} · {link.automatic?msg("Найдено автоматически по коду"):statuses[link.status]}</small><small>{callSite(link)}</small></span><Icon name="right"/>
+    </Button>)}
+    {max<matches.length && <Button variant="outline" onClick={()=>move({...page,at:String(max+30)},true)}>{msg("Ещё результаты")}</Button>}
+    {!matches.length && <Button variant="link" onClick={()=>{move({tab:"map",mode:"calls"});input.current?.focus();}}>{msg("Сбросить фильтры")}</Button>}
+  </section>;
+}
+
 export function ProjectLinks({links,move,project}:{links:WorkspaceLink[];move:Move;project?:string}) {
   const confirmed=links.filter(l=>l.status==="linked").length;
+  const automatic=links.filter(l=>l.automatic).length;
   const external=links.filter(l=>l.status==="external").length;
   const unverified=links.length-confirmed-external;
   const domains=links.filter(l=>l.protocol==="http" && !l.configuration && !l.destination);
   const byConfig=links.filter(l=>l.protocol==="http" && l.configuration && !l.destination);
-  const priority=(l:WorkspaceLink)=>l.status==="linked" ? 0 : l.collection || l.addressPath ? 1 : l.configuration ? 2 : 3;
+  const priority=(l:WorkspaceLink)=>l.addressConflict ? -1 : l.status==="linked" ? 0 : l.collection || l.addressPath ? 1 : l.configuration ? 2 : 3;
   const first=[...links].sort((a,b)=>priority(a)-priority(b));
   return <div className="project-links">
     <h3>{project?msg("Вызовы проекта"):msg("Между проектами")}</h3>
-    {!links.length ? <p>{msg("В коде не найдены межсервисные вызовы. Проверьте события и настройки клиентов.")}</p> : <>
+    {!links.length ? <p>{msg("В списке связей нет вызовов для этой выборки. Проверьте совпадения тем и настройки клиентов.")}</p> : <>
       <p>{[confirmed && (msg("С найденным обработчиком ·")+" ")+confirmed,external && (msg("Внешние ·")+" ")+external,
         unverified && (msg("Требуют проверки ·")+" ")+unverified].filter(Boolean).join(" / ")}</p>
+      {!!automatic && <Button variant="link" onClick={()=>move({tab:"map",mode:"calls",project,status:"automatic"})}>
+        {msg("Из них по коду без проверки адреса")} · {automatic}<Icon name="right"/></Button>}
       {!!domains.length && <p>{msg("Вызовы по домену ·")+" "}{domains.length}{msg(". Разных доменов ·")+" "}{new Set(domains.map(l=>l.client)).size}{msg(". Это могут быть внешние сервисы.")}</p>}
       {!!byConfig.length && <p>{msg("Адреса из настроек без получателя ·")+" "}{byConfig.length}{msg(". Откройте вызов, чтобы увидеть ключ и строку кода.")}</p>}
       {!domains.length && !byConfig.length && links.some(l=>l.reason==="missing_binding") && <p>{msg("Для части клиентов не указан проект-получатель.")}</p>}
@@ -137,10 +176,10 @@ export function ProjectLinks({links,move,project}:{links:WorkspaceLink[];move:Mo
     {first.slice(0,5).map(l=><Button className="lib-row" key={l.id}
       onClick={()=>move({tab:"map",mode:"links",project:project ?? l.source,pick:l.id})}>
       <Icon name={l.status==="linked"?"path":"external"}/>
-      <span>{serviceTitle(l)}<small>{l.operation} · {statuses[l.status]}</small>
+      <span>{serviceTitle(l)}<small>{l.operation} · {l.automatic?msg("Найдено автоматически по коду"):statuses[l.status]}</small>
         {(l.applications || l.protocol==="http") && <small>{callSite(l)}</small>}</span><Icon name="right"/>
     </Button>)}
-    {links.length>5 && <Button variant="link" onClick={()=>move({tab:"home",project,link:first[0].id})}>{msg("Все вызовы ·")+" "}{links.length}</Button>}
+    {links.length>5 && <Button variant="link" onClick={()=>move({tab:"map",mode:"calls",project})}>{msg("Все вызовы ·")+" "}{links.length}</Button>}
   </div>;
 }
 
@@ -155,7 +194,7 @@ export function ProjectMap({ws,index,catalog,page,move,choose}:{index:RequestInd
   const board=useRef<HTMLDivElement>(null);
   const panel=useRef<HTMLElement>(null);
   const focus=useRef<HTMLElement>(null);
-  const visible=projects.filter(p=>p.id.toLowerCase().includes(filter.trim().toLowerCase()));
+  const visible=projects.filter(p=>[p.id,p.directory].some(text=>text?.toLowerCase().includes(filter.trim().toLowerCase())));
   const selected=page.project ? projects.find(p=>p.id===page.project) : visible[0];
   const project=selected?.id;
   const links=project ? ws.links.filter(l=>involvesProject(l,project)) : [];
@@ -185,13 +224,15 @@ export function ProjectMap({ws,index,catalog,page,move,choose}:{index:RequestInd
       {!localFilter && !page.project && <div className="project-overview">
         <Icon name="path"/><span>{linked ? (msg("Связей с найденным обработчиком ·")+" ")+linked :
           msg("Между проектами пока нет подтверждённых связей.")}</span>
-        {!!ws.links.length && <Button variant="link" onClick={()=>move({tab:"map",mode:"links"})}>{msg("Разобрать вызовы ·")+" "}{ws.links.length}<Icon name="right"/></Button>}
+        {!!ws.links.length && <Button variant="link" onClick={()=>move({tab:"map",mode:"calls"})}>{msg("Разобрать вызовы ·")+" "}{ws.links.length}<Icon name="right"/></Button>}
       </div>}
-      {!localFilter && !page.project && <MessageMatches catalog={catalog} links={ws.links} move={move}/>}
+      {!localFilter && !page.project && <div className="project-rules">{ws.environment} · {ws.localRules?".atlas/links.json":ws.discovered===undefined?"atlas.workspace.yaml":msg("Без локальных правил")}
+        {!!ws.proposals?.length && <Button variant="link" onClick={()=>move({tab:"home",mode:"setup"})}>{msg("Проверить предложенные правила")} · {ws.proposals.length}</Button>}
+      </div>}
       {showDetail && selected && <section className="project-focus" ref={focus} tabIndex={-1} aria-label={msg("Устройство проекта")}>
         <Button variant="link" className="project-back" onClick={()=>select()}><Icon name="back"/>{localFilter?msg("К результатам поиска"):msg("Все проекты")}</Button>
         <div className="project-context">
-          <h3>{project}</h3>
+          <h3>{selected.directory??project}</h3>
           <Button variant="link" onClick={()=>select()}><Icon name="close"/>{msg("Снять выбор")}</Button>
         </div>
         {selected.available && <>
@@ -211,18 +252,19 @@ export function ProjectMap({ws,index,catalog,page,move,choose}:{index:RequestInd
           <h3><Icon name={icon}/>{title}<small>{members.length}</small></h3>
           <div>{members.map(p=><Button variant="outline" key={p.id} className="project-tile"
             aria-pressed={selected===p} onClick={()=>select(p.id)}>
-            <strong>{p.id}</strong><Icon name="right" size={16}/>
+            <strong>{p.directory??p.id}</strong><Icon name="right" size={16}/>
             <small>{p.stats.slice(0,2).map(s=>s.label+" "+s.count.toLocaleString(locale)).join(" · ") ||
               (p.available?msg("Нет распознанных объектов"):msg("Нет доступа к проекту"))}</small>
           </Button>)}</div>
         </section>;
       })}
+      {!localFilter && !page.project && <MessageMatches catalog={catalog} links={ws.links} move={move}/>}
       {!visible.length && <div className="lib-empty">{msg("Проект не найден.")+" "}<Button variant="link" onClick={()=>setFilter("")}>{msg("Сбросить поиск")}</Button></div>}
     </div>
     <aside tabIndex={-1} ref={panel} aria-label={msg("Состав проекта")}>
       {selected && <>
         <small>{showDetail?msg("Выбранный проект"):msg("Первый проект в списке")}</small>
-        <h2>{project}</h2>
+        <h2>{selected.directory??project}</h2>
         {!selected.available ? <p>{msg("Проверьте доступ к папке проекта и повторите сканирование.")}</p> : <>
           {!showDetail && <RequestPreview {...{index,project,page,move,choose}} hasEntries={selected.entries>0}/>}
           {!showDetail && selected.entries===0 && <p>{msg("HTTP и GraphQL здесь не найдены. Выберите раздел ниже, чтобы посмотреть код проекта.")}</p>}

@@ -8,9 +8,18 @@ import { reasons, statuses } from "./labels";
 
 export function AddressSource({link,open}:{link:WorkspaceLink;open:(line:number)=>void}) {
   const review=link.review;
+  const shared=review && !review.from.length && link.protocol==="http" && !link.configuration &&
+    /^[a-z0-9.-]+\.[a-z][a-z0-9-]*$/i.test(link.client) && !link.destination;
   return <>
     <SourceDetails link={link} open={open}/>
-    {review && <section className="review-binding">
+    {link.automatic && <section className="review-binding auto-grpc">
+      <strong>{msg("Найдено автоматически по коду")}</strong>
+      <p>{link.automatic.decorator ? msg("Операция из контракта клиента совпала с @GrpcMethod и пакетом на сервере. Адрес сервера при запуске не проверен.") :
+        msg("У клиента и сервера совпали импорт, операция установленного контракта и пакет gRPC. Адрес сервера при запуске не проверен.")}</p>
+      <code>{link.automatic.module} · {link.automatic.token}</code>
+      <small>{msg("Приложение сервера")} · {link.automatic.listener.file} · L{link.automatic.listener.startLine}</small>
+    </section>}
+    {review && !link.addressConflict && <section className="review-binding">
       <span><Icon name="search" size={16}/>{msg("Что проверить")}</span>
       <code>{link.operation} · {link.client}</code>
       <div>{msg("Кто вызывает")} · {link.caller.split("method:").at(-1)}
@@ -18,6 +27,11 @@ export function AddressSource({link,open}:{link:WorkspaceLink;open:(line:number)
       </div>
       {review.configured.length>0 && !review.from.some(a=>review.configured.includes(a)) &&
         <div>{msg("Привязка указана для другого приложения")} · {review.configured.join(", ")}</div>}
+      {shared && <details className="external-example">
+        <summary>{msg("Как указать внешний домен для общего кода")}</summary>
+        <p>{msg("Если домен внешний для всего проекта, добавьте правило в bindings для выбранного окружения. Замените прежние правила этого домена.")}</p>
+        <pre>{['- from: "'+link.source+'/*"', '  client: "'+link.client+'"','  protocol: http','  external: "'+link.client+'"'].join("\n")}</pre>
+      </details>}
       {review.operation && <div>GraphQL · {review.operation}</div>}
       {!link.addressPath && review.suffix!==undefined && <div>{review.suffix ?
         msg("Код добавляет")+" "+review.suffix : msg("Код использует адрес целиком.")}</div>}
@@ -49,6 +63,8 @@ function SourceDetails({link,open}:{link:WorkspaceLink;open:(line:number)=>void}
     <code>{link.client}</code>
     {link.status==="external" ? msg("В настройках указан внешний сервис. Здесь цепочка заканчивается.") :
       !link.destination && msg("Домен известен. По одному имени нельзя определить проект-получатель.")}
+    {link.externalScope && <small>{msg("Правило для всего проекта")} · <code>{link.externalScope}</code></small>}
+    {link.dynamicPath && <div>{msg("Известен домен. Полный путь формируется при выполнении.")}</div>}
   </section> : null;
   const {key,definition,variable,startLine}=config;
   const path=config.file+" · L"+startLine;
@@ -79,6 +95,8 @@ export function LinkFacts({detail,catalog,visit,choose}: {
 }) {
   const owners = catalog.owners?.[detail.id] ?? [];
   const mismatch=detail.channel?.mismatch;
+  const conflict=detail.addressConflict;
+  const compare=conflict && catalog.nodes.get(conflict.handler);
   const candidate=detail.channel?.candidate;
   const receiver=candidate && catalog.nodes.get(candidate.id);
   const open=(item:Item,line?:number)=>visit(item,line,detail);
@@ -90,7 +108,7 @@ export function LinkFacts({detail,catalog,visit,choose}: {
     <div className="lib-facts">
       <strong>{detail.operation}</strong><span className={"lib-type " + (detail.status === "linked" ? "" : "medium")}>{statuses[detail.status]}</span>
       {detail.observations ? <p className="lib-observed"><Icon name="check" size={15}/>{msg("Наблюдений связи ·")+" "}{detail.observations}</p>
-        : detail.status==="linked" && !detail.channel && !detail.outbox && <p>{msg("По коду и настройкам · без наблюдений")}</p>}
+        : detail.status==="linked" && !detail.automatic && !detail.channel && !detail.outbox && <p>{msg("По коду и настройкам · без наблюдений")}</p>}
       {detail.endpoint && <p>{msg("Схема GraphQL ·")+" "}<code>{detail.client}{detail.endpoint}</code></p>}
       {detail.rewrite && <p>{msg("После замены префикса")+" "}{detail.rewrite.from} → {detail.rewrite.to}{" "+msg("путь на сервере")+" "}<code>{detail.rewrite.path}</code></p>}
       {detail.outbox && <p>{msg("Запись в")+" "}<code>{detail.outbox.store}</code> · {detail.outbox.transport.toUpperCase()} · {detail.outbox.cluster}.
@@ -112,17 +130,30 @@ export function LinkFacts({detail,catalog,visit,choose}: {
         <Button variant="link" onClick={() => jump(detail.channel?.id)}>{detail.protocol==="bull"?msg("Показать очередь"):msg("Показать тему и подписчиков")}</Button>
       </>}
       {detail.protocol==="http" && <HttpTrace {...{detail,catalog,open}}/>}
+      {conflict && <section className="address-warning compare-route">
+        <div>{msg("Код добавляет")} <code>+ {detail.addressPath?.suffix}</code></div>
+        <b>{msg("Маршрут без добавленной части")}</b>
+        <code>{conflict.operation}</code>
+        <div>{msg("Итоговый адрес клиента не совпадает с этим маршрутом. Переход к обработчику не подтверждён.")}</div>
+        {compare && <Button variant="outline" onClick={()=>open(compare,conflict.site.startLine)}>
+          <Icon name="file" size={16}/><span>{msg("Сравнить с кодом получателя")}<small>{compare.label} · L{conflict.site.startLine}</small></span>
+        </Button>}
+      </section>}
       <AddressSource link={detail} open={line=>{
         const caller=catalog.nodes.get(detail.caller);
         if (caller) open(caller,line);
       }}/>
-      {detail.reason && !(detail.configuration && detail.reason==="missing_binding") && <p>{reasons[detail.reason]}</p>}
+      {detail.reason && !detail.review?.factories && !(detail.configuration && detail.reason==="missing_binding") && <p>{reasons[detail.reason]}</p>}
       {!!detail.review?.possibleEntries.length && !detail.candidates?.length && <details className="lib-candidates">
         <summary>{msg("Совпадает операция, получатель не подтверждён")} · {detail.review.possibleEntries.length}</summary>
+        {detail.review.factories && <p>{msg("У клиента и сервера совпала операция. Адрес и совместимость схем не подтверждены.")}</p>}
+        {detail.review.importHint && <p>{msg("Клиент и контроллер импортируют один модуль, совпало имя метода. Проверьте регистрацию gRPC и адрес сервера.")} <code>{detail.review.importHint}</code></p>}
         {detail.review.possibleEntries.map(id=>{
           const candidate=catalog.nodes.get(id);
           return candidate && <Button key={id} variant="outline" onClick={()=>open(candidate,candidate.line)}>
-            <Icon name="file"/><span>{candidate.project} · {candidate.label}<small>{candidate.file} · L{candidate.line ?? "?"}</small></span>
+            <Icon name="file"/><span>{candidate.project} · {candidate.label}
+              {detail.review?.factories && <small>{msg("Клиент")} · {detail.review.factories.client} → {msg("Сервер")} · {detail.review.factories.servers[id]}</small>}
+              <small>{candidate.file} · L{candidate.line ?? "?"}</small></span>
           </Button>;
         })}
       </details>}
@@ -136,11 +167,11 @@ export function LinkFacts({detail,catalog,visit,choose}: {
           </Button>;
         })}
       </div>}
-      {detail.protocol!=="http" && <Button variant="link" onClick={() => jump(detail.caller)}><Icon name="file"/>{detail.site.file} · L{detail.site.startLine}</Button>}
+      {detail.protocol!=="http" && <Button variant="link" onClick={() => jump(detail.caller)}><Icon name="file"/><span>{msg("Отправитель")} · {catalog.nodes.get(detail.caller)?.label}<small>{detail.site.file} · L{detail.site.startLine}</small></span></Button>}
       {detail.contract && <Button variant="link" onClick={() => jump(detail.contract?.id)}><Icon name="file"/>
         {detail.contract.file} · L{detail.contract.startLine}{detail.contract.comparison!=="client_only" && detail.contract.version && " · v" + detail.contract.version}</Button>}
       <ContractVersion contract={detail.contract}/>
-      {detail.server && detail.protocol!=="http" && <Button variant="link" onClick={() => jump(detail.handler)}><Icon name="file"/>{detail.server.file} · L{detail.server.startLine}</Button>}
+      {detail.server && detail.protocol!=="http" && <Button variant="link" onClick={() => jump(detail.handler)}><Icon name="file"/><span>{msg("Получатель")} · {detail.handler && catalog.nodes.get(detail.handler)?.label}<small>{detail.server.file} · L{detail.server.startLine}</small></span></Button>}
       {!!owners.length && !detail.handler && <p>{msg("Путь ниже ведёт от входящего запроса до места отправки. Продолжение на стороне получателя неизвестно.")}</p>}
       {!!owners.length && <RouteChoices key={detail.id} {...{catalog,owners,choose}}/>}
     </div>

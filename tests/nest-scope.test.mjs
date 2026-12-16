@@ -121,3 +121,20 @@ test("MCP requires disambiguation for identical HTTP labels and accepts the retu
     await client.close();
   }
 });
+
+test("bootstrap factories keep imports local and follow the prefix of the actual instance", async()=>{
+  const {graph}=await scan({
+    "src/prefix.ts":'export const ROOT="shop" as const;',
+    "src/setup.ts":'import {ROOT as PREFIX} from "./prefix.js"; export function setup(app:any){app.setGlobalPrefix(PREFIX)}',
+    "src/app.ts":'@Controller("orders") class Orders { @Get() list() {} } @Module({controllers:[Orders]}) class OrdersModule {} @Module({}) export class App { static site(){return {module:App,imports:[OrdersModule]}} static worker(){return {module:App,imports:[]}} }',
+    "src/apps/main.ts":'import {App} from "../app.js"; import {setup} from "../setup.js"; async function start(){const app=await NestFactory.create(App.site());setup(app)}',
+    "src/apps/worker.ts":'import {App} from "../app.js";async function boot(){const app=await NestFactory.create(App.worker());app.setGlobalPrefix("worker")}',
+  });
+  assert.deepEqual(buildRequestIndex(graph).routes.map(r=>[r.label,r.app?.name]),[["GET /shop/orders","main"]]);
+});
+test("conditional or excluded global prefixes never establish a single confirmed path", async()=>{
+  for(const setup of ['if (enabled) setup(app)','app.setGlobalPrefix("site",{exclude:["orders"]})','app.setGlobalPrefix(env.PREFIX)']){
+    const {graph}=await scan({"main.ts":'@Controller("orders") class Orders {@Get() list(){}} @Module({controllers:[Orders]}) class Root {} function setup(app){app.setGlobalPrefix("site")} async function boot(){const app=await NestFactory.create(Root);'+setup+'}'});
+    assert.equal(buildRequestIndex(graph).routes[0].app.prefixUnknown,true);
+  }
+});

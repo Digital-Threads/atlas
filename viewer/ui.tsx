@@ -1,4 +1,4 @@
-import { msg, locale } from "./i18n";
+import { msg } from "./i18n";
 import { useSyncExternalStore, useLayoutEffect, useRef, type ComponentProps, type ReactNode, type RefObject } from "react";
 import { Icon } from "./icon";
 
@@ -17,8 +17,7 @@ export function IconButton({ name, label, ...props }: Omit<ButtonProps, "name" |
 }
 
 // The full accessible name stays the same as the search control gets narrower.
-const compactSearch = matchMedia(locale==="ru" ? "(max-width:430px)" :
-  "(max-width:389px), (max-width:430px) and (any-pointer:coarse)");
+const compactSearch = matchMedia("(max-width:430px)");
 function listenSearchWidth(notify:()=>void) {
   compactSearch.addEventListener("change",notify);
   return ()=>compactSearch.removeEventListener("change",notify);
@@ -31,7 +30,7 @@ export function SearchShortcut() {
   return <kbd aria-hidden="true">{/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘ K" : "Ctrl K"}</kbd>;
 }
 
-type SearchProps = Pick<ComponentProps<"input">, "onKeyDown" | "placeholder"> & {
+type SearchProps = Pick<ComponentProps<"input">, "onKeyDown" | "onPaste" | "placeholder"> & {
   input: RefObject<HTMLInputElement | null>; label: string; value: string;
   change: (value: string) => void; shortcut?: boolean;
 };

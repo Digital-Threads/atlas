@@ -11,6 +11,7 @@ export interface MigrationOperation {
   table?: string;
   name?: string;
   columns?: string[];
+  skipConflict?: true;
 }
 export interface MigrationFacts {
   operations: MigrationOperation[];
@@ -31,8 +32,8 @@ export function migrationFacts(n: GraphNode): MigrationFacts | undefined {
   if (n.type !== "migration") return;
   const m = n.metadata ?? {};
   const operations: MigrationOperation[] = Array.isArray(m.operations) ? m.operations.map(
-    ({ phase, line, action, change, kind, table, name, columns }: MigrationOperation) =>
-      ({ phase, line, action, change, kind, table, name, columns })) : [];
+    ({ phase, line, action, change, kind, table, name, columns, skipConflict }: MigrationOperation) =>
+      ({ phase, line, action, change, kind, table, name, columns, skipConflict })) : [];
   const rollback = m.rollback;
   return { operations, rollback: rollback === "detected" || rollback === "empty" || rollback === "missing" ? rollback : "unknown" };
 }
@@ -51,7 +52,10 @@ export function removed(op: MigrationOperation) {
 }
 
 export function historyTable(catalog: CatalogIndex, owner: Item, name: string) {
-  const prefix = owner.project ? owner.project + "::" : "";
-  const item = catalog.nodes.get(prefix + "table:" + name.replace(/^public\./, ""));
+  const item = catalog.nodes.get(historyTableId(owner.project,name));
   if (item?.type === "table" && item.project === owner.project) return item;
+}
+
+export function historyTableId(project: string | undefined, name: string) {
+  return (project ? project + "::" : "") + "table:" + name.replace(/^public\./, "");
 }

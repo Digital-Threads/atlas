@@ -51,7 +51,8 @@
 .data-op>div {grid-column:1/-1; color:var(--muted); font-size:13px}
 .data-op>div small {float:right; font:12px var(--mono)}
 .data-op strong {align-self:center; font:600 15px/1.5 var(--mono); margin-top:4px}
-.data-op>small {grid-column:1/-1; grid-row:3}
+.data-op>small {display:block; grid-column:1/-1; margin-top:5px; line-height:1.55; overflow-wrap:anywhere}
+.data-op.is-target {border-color:var(--accent); background:var(--active)}
 .data-op .btn {grid-column:2; grid-row:2; padding:0 4px; justify-content:start}
 .data-action {color:var(--accent-text); font-weight:600}
 .is-removal .data-action {color:var(--inference)}

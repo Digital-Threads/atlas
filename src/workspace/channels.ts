@@ -33,11 +33,16 @@ export function resolveChannels(builder: GraphBuilder, check: WorkspaceCheck, is
       const prefix=meta.prefix as {key:string;suffix:string}|undefined;
       return !!channel.prefixVariable && prefix?.key===channel.prefixVariable && prefix.suffix===expected;
     };
-    const compatible = (edge:typeof edges[number]) => {
+    // A second application publishing the same topic is safe only if its
+    // complete channel has been explicitly reviewed with the same broker,
+    // prefix, transport and subscribers. Different clients remain ambiguous.
+    const equivalent=check.channels.filter(c=>c!==channel && c.from.split("/")[0]===source &&
+      c.client===client && JSON.stringify({...c,from:channel.from})===JSON.stringify(channel));
+    const compatible = (edge:typeof edges[number],ownerApp=app) => {
       const m = edge.metadata;
       const caller = builder.nodes.get(edge.from)!;
       const declaration = builder.nodes.get(edge.to)!;
-      if (caller.metadata?.projectId !== source || !belongs(caller,app,members.get(source)!) || !m) return false;
+      if (caller.metadata?.projectId !== source || !belongs(caller,ownerApp,members.get(source)!) || !m) return false;
       if (queue) return edge.type==="enqueues" && m.transport==="bull" && m.operation==="add" &&
         m.literalQueue && declaration.label===client && m.job===topic;
       return edge.type==="publishes_to" && m.client===client &&
@@ -45,7 +50,7 @@ export function resolveChannels(builder: GraphBuilder, check: WorkspaceCheck, is
         ["emit","publish"].includes(String(m.operation)) &&
         [transport,"nest-microservice"].includes(String(m.transport));
     };
-    const publications=producers.filter(compatible);
+    const publications=producers.filter(e=>compatible(e));
     if (!publications.length) issues.push("channel_publisher "+channel.from+" "+transport+" "+client+" "+topic);
     if (!channel.subscribers.some(s=>matches(s.pattern ?? topic,topic))) {
       issues.push("channel_subscription "+channel.from+" "+transport+" "+client+" "+topic);
@@ -59,7 +64,8 @@ export function resolveChannels(builder: GraphBuilder, check: WorkspaceCheck, is
       // A second publisher of the same topic or job must be in the same scope.
       const mixed = producers.some(other=>other.to===edge.to &&
         (!queue || !other.metadata?.job || other.metadata.job===topic) &&
-        (!compatible(other) || other.metadata?.transport !== edge.metadata?.transport));
+        (other.metadata?.transport !== edge.metadata?.transport ||
+          (!compatible(other) && !equivalent.some(c=>compatible(other,c.from.split("/")[1])))));
       const ids: string[] = [];
       for (const sub of channel.subscribers) {
         const pattern = sub.pattern ?? topic;

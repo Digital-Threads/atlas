@@ -1,6 +1,7 @@
 import { msg } from "./i18n";
 import { useMemo, useRef, useState } from "react";
 import type { RequestIndex } from "../src/core/request-flow";
+import { effectLabel } from "./effect-label";
 import { tableBranches, tableRequests } from "../src/core/table-requests";
 import type { Choose, Page } from "./catalog";
 import { tableBatch } from "./history";
@@ -79,14 +80,14 @@ export function TableRequests({index,table,choose,page,move}:Props) {
       </div>}
       {found.length>shown && <Button variant="link" onClick={()=>update(active,state.match,shown+perPage,state.sample)}>{msg("Ещё запросы ·")+" "}{shown}{" "+msg("из")+" "}{found.length}</Button>}
     </> : <p>{msg("В основных путях запросов нет перехода к этой таблице.")}</p>}
-    {!!branches.length && <BranchAccess {...{branches,choose,page,move}}/>}
+    {!!branches.length && <BranchAccess {...{index,branches,choose,page,move}}/>}
     {ambiguous>0 && <p>{msg("У части запросов несколько возможных обработчиков. Такие запросы пропущены ·")+" "}{ambiguous}</p>}
     {truncated>0 && <div className="db-hint">{msg("Длинных цепочек с неполным разбором ·")+" "}{truncated}
       <Button variant="link" onClick={()=>setBatch(batch+batchSize)}>{msg("Проверить ещё")+" "}{batchSize}{" "+msg("шагов")}</Button></div>}
   </section>;
 }
 
-function BranchAccess({branches,choose,page,move}:Pick<Props,"choose"|"page"|"move"> & {branches:ReturnType<typeof tableBranches>}) {
+function BranchAccess({index,branches,choose,page,move}:Pick<Props,"index"|"choose"|"page"|"move"> & {branches:ReturnType<typeof tableBranches>}) {
   const [filter,change]=useState("");
   const [limit,show]=useState(perPage);
   const input=useRef<HTMLInputElement>(null);
@@ -106,6 +107,7 @@ function BranchAccess({branches,choose,page,move}:Pick<Props,"choose"|"page"|"mo
     <div className="access-results">{results.slice(0,limit).map(({route,handler,label,hit},i)=>
       <div key={i}><Button onClick={()=>choose(route.id,hit.via.length+1,undefined,handler,hit.via)}>
         <span><b>{route.label}</b><small>{label} · {hit.action.kind==="write"?msg("Запись"):msg("Чтение")}</small>
+          <small>{effectLabel(index,{target:handler,label},hit).ownerPath}</small>
           <small>{[hit.branch==="callback" && msg("Внутри callback"),hit.branch==="catch" && msg("При ошибке"),
             hit.conditional && msg("По условию"),hit.action.operation,"L"+hit.action.site.startLine].filter(Boolean).join(" · ")}</small>
           <small>{hit.action.site.file}</small></span><Icon name="right" size={16}/>

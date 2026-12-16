@@ -54,6 +54,10 @@ function load(key:string, revision:string, project?:string, file?:string) {
   return request;
 }
 
+export function previewData(revision:string,project?:string,file?:string) {
+  return load(JSON.stringify([revision,file,file && project]),revision,project,file);
+}
+
 export function SourcePreview({item,line,revision,file,code}:{
   item:Item; line?:string; revision:string; file?:string; code?:string;
 }) {
@@ -93,6 +97,7 @@ export function SourcePreview({item,line,revision,file,code}:{
         setError(undefined);
       }}>{msg("Загрузить снова")}</Button>
     </div> : lines ? <>
+      {preview?.endsWith("\n...") && <p>{msg("Конец кода не вошёл в снимок. Сверьте полный файл.")}</p>}
       {outside && <p role="status">{msg("Указанная строка не вошла во фрагмент. Показан доступный код метода.")}</p>}
       <pre tabIndex={0}>{lines.map((text,i) => {
         const number = (item.line ?? 1) + i;

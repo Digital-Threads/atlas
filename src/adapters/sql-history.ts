@@ -34,6 +34,28 @@ function operation(sql: string, phase: Phase, line: number): MigrationOperation 
   if (object) return { ...result, action: object[1].toLowerCase() as MigrationOperation["action"],
     kind: object[2].toLowerCase().replace(/\s+/,"_") as MigrationOperation["kind"], name: identifier(object[3]) };
   const data = sql.match(/^(INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+([^\s(]+)/i);
+  if (data && /^insert/i.test(data[1])) {
+    const insert: MigrationOperation={...result,action:"insert",kind:"table",table:identifier(data[2])};
+    const tail=sql.slice(data[0].length).trimStart();
+    const end=tail.startsWith("(") ? matchingParen(tail,0) : -1;
+    if (end<0) return insert;
+    const columns=tail.slice(1,end).split(",").map(c=>identifier(c.trim()));
+    if (columns.every((c): c is string=>!!c)) insert.columns=columns;
+    // Inspect only the clause following complete value tuples. Don't retain values.
+    const rest=tail.slice(end+1);
+    const values=/^\s*VALUES\s*(?=\()/i.exec(rest);
+    if (!values) return insert;
+    let pos=values[0].length;
+    while (rest[pos]==="(") {
+      const close=matchingParen(rest,pos);
+      if (close<0) break;
+      const suffix=rest.slice(close+1).trimStart();
+      if (/^ON\s+CONFLICT(?:\s*\([^()]*\))?\s+DO\s+NOTHING\s*$/i.test(suffix)) insert.skipConflict=true;
+      if (!suffix.startsWith(",")) break;
+      pos=rest.length-suffix.slice(1).trimStart().length;
+    }
+    return insert;
+  }
   if (data) return { ...result, action: data[1].split(/\s/)[0].toLowerCase() as MigrationOperation["action"],
     kind: "table", table: identifier(data[2]) };
   return { ...result, action: "unknown" };

@@ -31,6 +31,7 @@
 .db-field.db-match {background:var(--active); color:var(--accent-text); box-shadow:inset 3px 0 var(--accent)}
 .db-field.db-match small {color:var(--accent-text)}
 .db-field:hover span,.db-title:hover strong {text-decoration:underline; text-underline-offset:3px}
+.db-rows .db-more span {max-width:46%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--muted)}
 .db-rows .db-more {height:36px; justify-content:center; border-top:1px solid var(--line)}
 .db-no-fields {align-self:center}
 .db-panel {padding:16px 18px 26px; overflow:auto; min-width:0; scrollbar-width:thin; overscroll-behavior:contain;

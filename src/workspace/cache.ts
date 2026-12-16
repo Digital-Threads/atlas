@@ -9,7 +9,7 @@ import type {ClientSchemas} from "./installed.js";
 const digest=(value:unknown)=>createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
 // Changes to workspace resolution rules must invalidate old matches even when every local graph is reusable.
-const format=5;
+const format=17;
 
 export async function previousSnapshot(output:string,root:string,id:string) {
   try {
@@ -53,7 +53,7 @@ export function workspaceCache(
     }
     const packages=snapshot.packages.filter(p=>dependencies.has(p.consumer));
     for (const pkg of packages) include(pkg.provider);
-    const value=digest([base,channel ?? bindings,snapshot.projects.filter(p=>dependencies.has(p.id)),
+    const value=digest([base,channel ? check.channels.filter(c=>c.topic===channel.topic) : bindings,snapshot.projects.filter(p=>dependencies.has(p.id)),
       packages,clients.filter(c=>dependencies.has(c.id.split("/")[0]))]);
     signatures.set(key,value);
     return value;
@@ -63,7 +63,7 @@ export function workspaceCache(
     const value=signature(link.source,link.client,channel);
     linkInputs[link.id]=value;
     const previousLink=links.get(link.id);
-    if (!previousLink || previous?.metadata.linkInputs?.[link.id]!==value ||
+    if (!previousLink || previousLink.automatic || previous?.metadata.linkInputs?.[link.id]!==value ||
         previousLink.contract?.comparison==="client_only") return;
     reusedLinks++;
     const result={...previousLink};

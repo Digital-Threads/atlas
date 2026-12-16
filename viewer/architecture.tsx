@@ -1,5 +1,5 @@
 import { msg } from "./i18n";
-import { ProjectMap } from "./project-map";
+import { CallList,ProjectMap } from "./project-map";
 import { Graphic, focusPanel } from "./graphic";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Background, MarkerType, MiniMap, Position, ReactFlow, type Edge, type Node, type ReactFlowInstance, type Viewport } from "@xyflow/react";
@@ -39,6 +39,7 @@ export function ArchitectureMap(props:Props) {
   const item = !workspace && focus ? catalog.nodes.get(focus) : undefined;
   const links = useMemo(() => !focus ? [] : workspace ? serviceLinks(workspace,focus) : objectLinks(catalog,focus),
     [catalog,workspace,focus]);
+  if(workspace && page.mode==="calls")return <CallList {...{workspace,page,move}}/>;
   if(workspace && !page.pick && page.mode!=="links" &&
     (page.mode==="projects" || workspace.discovered!==undefined || !workspace.links.some(l=>l.status==="linked"))) {
     return <ProjectMap ws={workspace} {...{index,catalog,page,move,choose:props.choose}}/>;
@@ -83,6 +84,8 @@ function MapView({ links, item, focus, caption, index, catalog, move, choose, vi
   const height = vertical ? 66 : compact ? 66 : 82;
   const dx = vertical ? width + 14 : Math.min(320,(size.w-width-42)/2);
   const dy = vertical ? Math.max(100,Math.min(150,(size.h-height-34)/2)) : Math.min(116, Math.max(84,(size.h-height-36)/Math.max(1,busiest-1)));
+  const oneSide=visible.length>0 && visible.every(v=>v.incoming===visible[0].incoming);
+  const shiftY=vertical && oneSide ? (visible[0].incoming ? dy/2 : -dy/2) : 0;
   const origin = item && page.from ? catalog.nodes.get(page.from) : undefined;
   const home = {tab:"map",mode:"links",root:item?.id,project:item ? undefined : focus,from:origin?.id};
   function pick(link?:Connection) {
@@ -116,7 +119,7 @@ function MapView({ links, item, focus, caption, index, catalog, move, choose, vi
   const shared = {width,height,handles,sourcePosition:vertical ? Position.Bottom : Position.Right,
     targetPosition:vertical ? Position.Top : Position.Left};
   const nodes:Node[]=[{
-    ...shared,id:"center",position:{x:-width/2,y:-height/2},className:"atlas-core",selected:!chosen,
+    ...shared,id:"center",position:{x:-width/2,y:shiftY-height/2},className:"atlas-core",selected:!chosen,
     ariaLabel:(msg("В центре ·")+" ")+title,
     data:{label:<div className="topo-node" title={title}>
       <div><Icon name={item ? "call" : "center"} size={16}/>{caption}</div><strong>{title}</strong>
@@ -140,7 +143,7 @@ function MapView({ links, item, focus, caption, index, catalog, move, choose, vi
     const label = [direction,v.title,state,v.caption,v.group.length>1 ? v.group.length : ""].filter(Boolean).join(" ");
     picks.set(id,first);
     picks.set(edge,first);
-    const position = {x:(vertical ? v.slot : sign)*dx-width/2,y:(vertical ? sign : v.slot)*dy-height/2};
+    const position = {x:(vertical ? v.slot : sign)*dx-width/2,y:shiftY+(vertical ? sign : v.slot)*dy-height/2};
     nodes.push({...shared,id,position,selected:active,className:v.uncertain ? "guess" : "",
       ariaLabel:label,data:{label:<div className="topo-node" title={label}>
         <div><Icon name={v.uncertain ? "external" : first.link?.channel ? "publish" : "handler"} size={16}/>
@@ -170,7 +173,7 @@ function MapView({ links, item, focus, caption, index, catalog, move, choose, vi
   const target = chosen?.edge?.to ?? chosen?.link?.handler ?? chosen?.link?.channel?.id;
   const route = item && index.routes.find(r=>r.id===item.id);
   return <div className="topology">
-    <div className="topo-main">
+    <div className="topo-main" data-single-side={oneSide}>
       <div className="topo-heading">
         {item ? <Button variant="link" onClick={()=>visit(item)}><Icon name="file"/><span>{title}</span></Button> :
           <Select label={msg("Сервис в центре")} value={focus} onChange={e=>move({tab:"map",mode:"links",project:e.target.value})}>
@@ -219,6 +222,9 @@ function MapView({ links, item, focus, caption, index, catalog, move, choose, vi
             chosen.incoming ? msg("Входящая связь") : msg("Исходящая связь")}</> : caption}</div>
         <h2>{chosen?.link ? serviceTitle(chosen.link) :
           chosen ? (chosen.incoming ? chosen.peer+" → "+title : title+" → "+chosen.peer) : title}</h2>
+        {chosen?.link?.addressConflict && <div className="topo-mismatch">
+          <Icon name="warn" size={16}/><span>{msg("Пути не совпадают")} · {msg("Код добавляет")} <code>{chosen.link.addressPath?.suffix}</code></span>
+        </div>}
       </div>
       {origin && endpoint && <div className="topo-points" role="status">
         <div><b>{msg("А")}</b><span>{origin.label}</span>

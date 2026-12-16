@@ -141,7 +141,7 @@ test("R37 · revisions, per-service previews, member removal and interrupted upd
       interrupted=true;
       writeFileSync(service,"export const replaced = true;");
     }
-  }}),/Workspace changed/);
+  }}),/Workspace changed during the scan \(cms\)/);
   assert.ok(interrupted);
   assert.equal(await published(output),intact);
   await rename(path("events"),path("unavailable"));

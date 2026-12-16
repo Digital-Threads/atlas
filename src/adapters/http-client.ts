@@ -172,6 +172,26 @@ function nativeFetch(call:CallExpression) {
     !d.getSourceFile().isDeclarationFile() && !Node.isImportClause(d) && !Node.isImportSpecifier(d));
 }
 
+// Preserve the source line even when the origin, verb or options are
+// computed. Never use an unverified URL as a destination or binding.
+export function httpBoundary(call:CallExpression,expression:string,owner:Owner) {
+  if (!call.getArguments().length) return;
+  if (expression==="fetch" && nativeFetch(call)) {
+    const sources=call.getExpression().getSymbol()?.getDeclarations() ?? [];
+    if (sources.every(s=>s.getSourceFile().isDeclarationFile() ||
+        (Node.isImportClause(s) && s.getParent().asKind(SyntaxKind.ImportDeclaration)?.getModuleSpecifierValue()==="node-fetch"))) return "fetch";
+    return;
+  }
+  const target=call.getExpression();
+  if (!Node.isPropertyAccessExpression(target) || !/^(get|post|put|delete|patch|head|options)$/.test(target.getName())) return;
+  const ref=target.getExpression();
+  if (!Node.isPropertyAccessExpression(ref) || ref.getName()!=="axiosRef") return;
+  const field=ref.getExpression();
+  if (Node.isPropertyAccessExpression(field) && field.getExpression().getKind()===SyntaxKind.ThisKeyword &&
+      owner.constructorTypes.get(field.getName())==="HttpService" &&
+      imported(owner.declaration.getSourceFile(),"HttpService","@nestjs/axios")) return "axiosRef."+target.getName();
+}
+
 // Keep a wrapper only when both arguments of a single fetch can be
 // traced through the same destructured parameter in this class.
 function forwardedFetch(call:CallExpression,expression:string,owner:Owner,files:Files) {
@@ -233,8 +253,10 @@ export function httpRequest(call:CallExpression,expression:string,owner:Owner,fi
       if (receiver.getSymbol()?.getDeclarations().some(d=>!d.getSourceFile().isDeclarationFile() &&
           !Node.isImportClause(d) && !Node.isImportSpecifier(d))) return;
     } else {
-      const field=name.match(/^this\.(\w+)$/)?.[1];
+      const axiosRef=name.match(/^this\.(\w+)\.axiosRef$/)?.[1];
+      const field=axiosRef ?? name.match(/^this\.(\w+)$/)?.[1];
       const type=field && owner.constructorTypes.get(field);
+      if (axiosRef && (type!=="HttpService" || !imported(owner.declaration.getSourceFile(),"HttpService","@nestjs/axios"))) return;
       if (!type || !/^(HttpService|HttpClient|AxiosInstance|Axios|Got|Request)$/.test(type)) {
         base=factory(receiver,owner,files);
         if (!base) return;

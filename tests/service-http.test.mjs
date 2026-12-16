@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {writeFile} from "node:fs/promises";
+import {readFile,writeFile} from "node:fs/promises";
 import {resolve} from "node:path";
 import {checkWorkspace,GraphQuery,buildCatalog,getImpact,indexCatalog,scanWorkspace} from "../dist/index.js";
 import {serviceHttp} from "./fixtures/service-http.mjs";
@@ -26,7 +26,14 @@ test("MS04 · complete address, added suffix, wrapper, external domain and colle
   }
   assert.ok(getImpact(indexCatalog(buildCatalog(graph)),matched.handler).paths.some(p=>p.source.id===matched.caller));
   const extra=links.find(l=>l.addressPath?.suffix);
-  assert.equal(extra.reason,"missing_handler");
+  assert.equal(extra.status,"incompatible");
+  assert.equal(extra.reason,"address_conflict");
+  assert.equal(extra.addressConflict.operation,matched.operation);
+  assert.equal(extra.addressConflict.handler,matched.handler);
+  assert.equal(extra.addressConflict.site.startLine,matched.server.startLine);
+  assert.equal(extra.handler,undefined);
+  assert.equal(extra.entry,undefined);
+  assert.ok(!graph.edges.some(e=>e.type==="calls" && e.from===extra.caller && e.to===matched.handler));
   assert.equal(extra.addressPath.path,"/v1/import/ready/extra");
   assert.equal(links.find(l=>l.client==="logs.invalid").status,"external");
   assert.equal(links.find(l=>l.caller.endsWith(".dynamic")).reason,"dynamic_path");
@@ -92,4 +99,50 @@ test("MS04 · symbolic Kafka prefixes require an explicit scope and a verified e
     assert.equal(blocked.length,2);
     assert.ok(blocked.every(l=>!l.handler));
   }
+});
+test("CL18 · shared external hosts are opt-in, environment scoped and cannot override a local client",async()=>{
+  const {root,workspace,manifest,save}=await serviceHttp();
+  const file=resolve(root,"sender/src/shared.ts");
+  await writeFile(file,'import {Injectable} from "@nestjs/common"; @Injectable() export class Shared { notify(token:string){ return fetch(`https://logs.invalid/${token}`); } }');
+  const existing=manifest.bindings.pop();
+  const check=async rule=>{
+    manifest.bindings[2]=rule;
+    await save();
+    return (await checkWorkspace(workspace)).status;
+  };
+  const shared={...existing,from:"sender/*"};
+  for(const invalid of [
+    {...shared,client:"config:events.callback"}, {...shared,client:"logs"},
+    {...shared,protocol:"grpc"}, {...shared,external:undefined,target:"content/main"},
+    {...shared,protocol:"graphql",path:"/graphql"},
+  ]) assert.equal(await check(invalid),"invalid");
+  manifest.bindings[3]=existing;
+  assert.equal(await check(shared),"invalid");
+  manifest.bindings.pop();
+  assert.notEqual(await check(shared),"invalid");
+  const read=async()=>{
+    await save();
+    return (await scanWorkspace({workspace})).graph.workspace.links.filter(l=>l.client==="logs.invalid");
+  };
+  const result=await read();
+  assert.equal(result.length,2);
+  assert.ok(result.every(l=>l.externalScope==="sender/*" && l.status==="external" && l.dynamicPath && !l.handler));
+  manifest.environment="other";
+  assert.ok((await read()).every(l=>l.status==="unresolved" && l.reason==="dynamic_path"));
+});
+
+test("CL18 · compare only an exact unique base in the same receiver, prefer the effective path",async()=>{
+  const {root,workspace}=await serviceHttp();
+  const register=async(name,body)=>writeFile(file,(await readFile(file,"utf8")).replace("controllers:[","controllers:["+name+",")+body);
+  const file=resolve(root,"backend/apps/worker/src/main.ts");
+  const read=async()=>(await scanWorkspace({workspace})).graph.workspace.links.find(l=>l.addressPath?.suffix);
+  await register('Other','\n@Controller("import") class Other { @Post("ready") duplicate(){} }');
+  const duplicate=await read();
+  assert.equal(duplicate.reason,"missing_handler");
+  assert.ok(!duplicate.addressConflict);
+  await register('Actual','\n@Controller("import") class Actual { @Post("ready/extra") accept(){} }');
+  const actual=await read();
+  assert.equal(actual.status,"linked");
+  assert.equal(actual.handler,"backend::method:Actual.accept");
+  assert.ok(!actual.addressConflict);
 });

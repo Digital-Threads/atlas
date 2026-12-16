@@ -26,6 +26,12 @@ dialog.catalog {
 .lib-stats {display:grid; grid-template-columns:repeat(4,1fr); gap:12px}
 .lib-stats .btn {display:flex; justify-content:space-between; border:1px solid var(--line); background:var(--surface);
   padding:15px 18px; border-radius:var(--card-radius); color:var(--body); min-width:0}
+.lib .source-toggle {min-height:44px;margin:0 0 8px}
+.code-results p {line-height:1.55;color:var(--body);font-size:13px;margin:4px 0 10px}
+.code-results .lib-row span {overflow-wrap:anywhere;white-space:normal}
+.code-results small,.code-results code {display:block;margin-top:4px;line-height:1.5}
+.code-results small {color:var(--muted)}
+.code-results code {white-space:pre-wrap;color:var(--accent-text);font-size:12px}
 .lib-stats svg,.lib-row>svg:first-child {color:var(--accent)}
 .lib-stats b {font-size:24px; color:var(--ink); letter-spacing:-.6px}
 .lib-meta {justify-content:space-between; margin-top:16px; color:var(--muted); font-size:13px}
@@ -244,6 +250,16 @@ dialog.catalog {width:100vw;height:100dvh;max-height:100dvh;inset:0;border:0;bor
 .dashboard .lib-overview h3>small+.btn {margin-left:auto}
 
 .dashboard-explore {display:grid;gap:14px;margin:16px 0}
+.search-help {font-size:13px;color:var(--body);margin:7px 0;overflow-wrap:anywhere}
+.search-help>div,.search-help form {display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:5px 0}
+.search-help input {flex:1;min-width:120px;padding:8px;font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:var(--button-radius)}
+.search-help summary {color:var(--accent-text);cursor:pointer;padding:5px 0;width:fit-content}
+.search-help .btn {min-height:34px;font-size:13px}
+.scan-scope {margin:0 0 12px;color:var(--body);font-size:13px;overflow-wrap:anywhere}
+.scan-scope summary {display:list-item;cursor:pointer;color:var(--accent-text);padding:8px 0}
+.scan-scope>div {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(270px,100%),1fr));gap:5px}
+.scan-scope .btn {min-width:0;white-space:normal;text-align:left}
+.scan-scope small {display:block;color:var(--muted)}
 .project-intro {font-size:14px;color:var(--body);line-height:1.5;margin:0 0 9px}
 @media(max-width:560px) {
   .dashboard-explore {margin:10px 0}
@@ -485,3 +501,51 @@ dialog.catalog {width:100vw;height:100dvh;max-height:100dvh;inset:0;border:0;bor
 .module-effects h3 {margin-top:20px}
 .module-missing {margin-bottom:12px}
 .module-missing summary {cursor:pointer;min-height:44px;padding-block:5px;font-size:14px;line-height:1.5}
+.call-summary {display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin:12px 0 0;font-size:14px}
+.call-summary>b {margin-right:6px}
+.call-summary .btn {gap:7px;min-height:38px;padding:6px 10px;white-space:normal;text-align:left;font-size:13px;color:var(--accent-text);background:var(--surface);border:1px solid var(--line)}
+.call-summary [data-review=true] {background:var(--inference-bg);color:var(--inference);border-color:transparent}
+.call-summary .btn:hover {border-color:currentColor}
+.compare-route {display:grid;grid-template-columns:minmax(0,1fr);gap:8px;padding:12px;background:var(--inference-bg);border-radius:var(--button-radius);font-size:13px;line-height:1.5;font-weight:400}
+.compare-route code {overflow-wrap:anywhere;color:var(--inference);white-space:normal}
+.compare-route .btn {height:auto;text-align:left;padding:8px;white-space:normal}
+.compare-route .btn span {min-width:0;overflow-wrap:anywhere}
+.compare-route .btn small {display:block;color:var(--body);margin-top:3px}
+@media(max-width:650px) {
+  .call-summary {display:grid;grid-template-columns:minmax(0,1fr)}
+  .call-summary .btn {min-height:44px;justify-content:start}
+  .call-summary .btn svg:last-child {margin-left:auto}
+}
+.rules-source,.link-setup>.btn {display:flex;align-items:center;gap:7px;font-size:13px;margin-top:8px}
+.rules-source {color:var(--muted);overflow-wrap:anywhere}
+.link-setup>.btn {color:var(--accent-text);text-align:left;white-space:normal;min-height:40px}
+.link-setup>.btn[aria-expanded=true] svg:last-child {transform:rotate(90deg)}
+.link-setup>div {padding:14px 18px;background:var(--surface);border:1px solid var(--line);border-radius:var(--card-radius);font-size:14px;line-height:1.5;overflow-wrap:anywhere}
+.link-setup p {color:var(--body);margin:4px 0 8px}
+.link-setup code {white-space:normal;overflow-wrap:anywhere;color:var(--accent-text)}
+.link-setup ol {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:14px;padding:0;list-style-position:inside}
+.link-setup li {padding:12px;border-radius:var(--button-radius);background:var(--canvas);min-width:0}
+.link-setup li::marker {font-weight:650;color:var(--muted)}
+.link-setup small {display:block;color:var(--body);margin-top:5px}
+.link-setup li .btn {display:flex;min-height:44px;text-align:left;white-space:normal;padding:6px 0;font-size:13px}
+.link-setup .btn span {min-width:0;overflow-wrap:anywhere}
+.recorded-requests {margin:14px 0;padding:14px 18px;background:var(--surface);border-radius:var(--card-radius);border:1px solid var(--line)}
+.lib .recorded-requests h3 {display:flex;justify-content:flex-start;align-items:center;gap:8px;font-size:16px;margin:0}
+.recorded-requests p {font-size:13px;color:var(--body);margin:6px 0 10px}
+.recorded-requests>div {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:6px;max-height:265px;overflow:auto}
+.recorded-requests .lib-row {background:var(--canvas);font-size:13px;min-width:0;white-space:normal}
+.recorded-requests .lib-row:hover {background:var(--active)}
+.recorded-requests .lib-row span {min-width:0;overflow-wrap:anywhere}
+.recorded-requests b {white-space:nowrap;color:var(--accent-text)}
+.lib :is(.kafka-sites,.http-sites) {margin:8px 0; font-size:14px}
+.lib :is(.kafka-sites,.http-sites) summary {min-height:44px; color:var(--accent); width:fit-content; cursor:pointer; padding:10px 0; font-weight:600}
+.lib :is(.kafka-sites,.http-sites) p {font-size:13px; margin:4px 0 12px}
+.lib :is(.kafka-sites,.http-sites) > div {display:grid; grid-template-columns:repeat(auto-fit,minmax(min(340px,100%),1fr)); max-height:40vh; overflow:auto; gap:4px; padding:4px}
+.lib :is(.kafka-sites,.http-sites) .lib-row {overflow-wrap:anywhere; min-width:0; width:100%}
+.lib .module-members .provider-binding {padding-left:24px; color:var(--accent)}
+.lib-facts button span {min-width:0; overflow-wrap:anywhere}
+.lib-facts button span small {display:block}
+@media (pointer:coarse),(max-width:760px) {
+  .search-help :is(button.btn,input,summary),.scan-scope summary,.step-link :is(input,summary),.ia-workspace summary {min-height:44px}
+  .search-help summary,.scan-scope summary,.step-link summary {padding-block:12px}
+}

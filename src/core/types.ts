@@ -67,6 +67,18 @@ export interface MethodGap {
   package?:string;
 }
 
+export type DataFields=Partial<Record<"where"|"select"|"data"|"input"|"result",string[]>>;
+
+export type IntegrationSite = {
+  module:string; symbol:string; line:number; version?:string;
+} & ({kind:"client"; operation:string; created:number} | {kind:"send"|"receive"});
+
+export type CodeRule = {
+  kind:"branch"|"state"|"access";
+  guardLine?:number;
+  line:[number,number];yes?:[number,number];no?:[number,number];
+};
+
 export interface GraphNode {
   id: string;
   type: GraphNodeType;
@@ -105,11 +117,17 @@ export interface GraphStats {
   byEdgeType: Partial<Record<GraphEdgeType, number>>;
 }
 
-export interface GrpcConstant extends SourceLocation { name:string; service:string; startLine:number }
+export interface GrpcConstant extends SourceLocation {
+  name:string; service:string; startLine:number;
+  specifier?:string;
+  controller?:{name:string; methods:string[]; line:number};
+}
 
 export interface WorkspaceLink {
+  automatic?:{module:string;token:string;method:string;decorator?:boolean;listener:SourceLocation};
   review?: {
-    from:string[]; configured:string[]; possibleEntries:string[];
+    from:string[]; configured:string[]; possibleEntries:string[]; importHint?:string;
+    factories?:{client:string;servers:Record<string,string>};
     suffix?:string; dynamic?:boolean; operation?:string;
   };
   applications?: {from:string; to:string};
@@ -121,6 +139,9 @@ export interface WorkspaceLink {
   client: string;
   protocol: "http" | "grpc" | "graphql" | "kafka" | "nats" | "bull" | "outbox";
   outbox?: { store:string; groups:string[]; transport:string; cluster:string };
+  externalScope?: string;
+  dynamicPath?: boolean;
+  addressConflict?: { entry:string; handler:string; site:SourceLocation; operation:string };
   addressPath?: {base:string; suffix:string; path:string};
   transportSite?: SourceLocation;
   transportMethod?: string;
@@ -157,23 +178,35 @@ export interface WorkspaceLink {
   };
 }
 
+export type LinkProposal = {
+  from:string; client:string; calls:string[];
+  kind:"domain";
+} | {
+  from:string; client:string; calls:string[];
+  kind:"route"; target:string; basePath:string; entry:string; variable:string; sites:SourceLocation[];
+};
+
 export interface WorkspaceSnapshot {
+  proposals?: LinkProposal[];
+  localRules?: {bindings:number; channels:number; skipped:number};
   discovered?: number;
+  discovery?: {unselected:string[]; unrecognized:string[]; ignored:number};
   id: string;
   environment: string;
   revision: string;
   projects: Array<{
-    id: string; role?: string; revision?: string; commit?: string; version?: string; available: boolean;
+    id: string; directory?:string; role?: string; revision?: string; commit?: string; version?: string; available: boolean;
     applications: string[]; files: number; routes: number;
   }>;
   links: WorkspaceLink[];
   unmatchedRuntime?: Array<{from:string;to:string;type:GraphEdgeType;count:number}>;
   packages: Array<{ consumer: string; provider: string; name: string; requested: string; version: string;
-    installed?: string; packageVersion?: string; fingerprint?:string; status: "match" | "mismatch" | "conflict" | "unknown"; resolved: number; candidates: number }>;
+    installed?: string; lockfile?:"bun.lock"; staleNpm?:string; packageVersion?: string; fingerprint?:string; status: "match" | "mismatch" | "conflict" | "unknown"; resolved: number; candidates: number }>;
   issues: string[];
 }
 
 export interface ArchitectureGraph {
+  runtimePaths?: {parent:number; edge:string; count:number; test?:boolean}[];
   formatVersion?: number;
   workspace?: WorkspaceSnapshot;
   version: string;
@@ -288,6 +321,7 @@ export interface RuntimeTraceNode {
 }
 
 export interface RuntimeTraceEvent {
+  span?: {snapshot:string; traceId:string; id:string; parentId?:string};
   schemaVersion?: 1;
   workspaceRevision?: string;
   label?: string;

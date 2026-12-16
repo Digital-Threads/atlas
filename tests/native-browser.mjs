@@ -72,7 +72,7 @@ async function checkSpeech(){
       return false;
     });
     if(!missing){
-      assert.equal(contents.slice(offset).split("SPEECH OUTPUT: 'Таблица public.profiles · SQL.").length,2);
+      assert.equal(contents.slice(offset).split("SPEECH OUTPUT: 'Таблица public.profiles · SQL.").length,3);
       for(const message of messages)console.log("Orca",message);
       return;
     }
@@ -147,6 +147,13 @@ try{
   await page.locator(".db-panel h2").filter({hasText:"profiles"}).waitFor();
   await hear("Таблица public.profiles · SQL. Связь 1 из 2. Исходящая. Внешний ключ. public.users.");
   assert.ok(await focused(picker));
+  await activate(page.locator(".db-panel").getByRole("button",{name:"К таблице public.users",exact:true}));
+  const relation=page.locator(".db-screen > [role=status]");
+  await relation.filter({hasText:/public\.users.*Входящая.*public\.profiles/}).waitFor();
+  await hear(await relation.textContent());
+  await key("alt+Left");
+  await relation.filter({hasText:/public\.profiles.*Исходящая.*public\.users/}).waitFor();
+  await hear("Таблица public.profiles · SQL. Связь 1 из 2. Исходящая. Внешний ключ. public.users.");
   await key("alt+Left");
   await page.waitForFunction(()=>!location.hash.includes("table%3Aprofiles"));
   await hear("Таблица drizzle_events");
@@ -206,7 +213,47 @@ try{
   assert.deepEqual(await size(),zoom);
   console.log("Keyboard playback stopped before the branch, selected step and evidence agreed");
   assert.deepEqual(errors,[]);
-  console.log("Native keyboard, source, Impact, catalog, table and Back passed");
+  const empty=await example({},"index.html");
+  await page.goto(empty);
+  await page.getByText("HTTP-маршрутов нет").waitFor();
+  assert.deepEqual(await doubleZoom(),zoom);
+  await key("ctrl+k");
+  await page.keyboard.type("absent",{delay:log?50:0});
+  await page.locator(".no-search-result").waitFor();
+  await wait(log?1200:450);
+  await hear("Совпадений нет. Попробуйте часть пути или имя метода.");
+  await page.goto(empty+"#tab=data&id=removed");
+  await page.getByRole("region",{name:"Объект отсутствует"}).waitFor();
+  await hear("Объект отсутствует");
+  await activate(button("К списку"));
+  await page.locator(".lib-detail").waitFor({state:"detached"});
+  await page.waitForFunction(()=>document.activeElement.matches("input"));
+  const calls=Array.from({length:24},()=> "this.check();").join("\n");
+  const recursive=await example({"src/demo.ts":`@Controller("loop") class CycleController {
+    @Get() run(){ ${calls} this.again() }
+    check(){}
+    again(){ this.run() }
+  }`},"index.html");
+  await page.goto(recursive+"#route=route:GET:/loop&step=0");
+  await current.waitFor();
+  assert.deepEqual(await doubleZoom(),zoom);
+  // Browse mode reserves End for navigation in the document. Use the
+  // same step picker that is available to mouse and keyboard users.
+  const jump=button("Найти шаг");
+  await activate(jump);
+  await page.getByRole("dialog",{name:"Найти шаг"}).getByRole("searchbox").waitFor();
+  await page.keyboard.type("28",{delay:log?60:0});
+  await key("Return");
+  const status=page.locator(".transport [role=status]");
+  await status.filter({hasText:"Раскрытие цикла остановлено."}).waitFor();
+  assert.ok(await focused(jump));
+  await hear("Шаг 28 из 28. Метод. CycleController.run. src/demo.ts, строка 27. Повторный вызов. Раскрытие цикла остановлено.");
+  await activate(button("Предыдущий шаг"),true);
+  await current.filter({hasText:"CycleController.again"}).waitFor();
+  assert.ok(await focused(button("Предыдущий шаг")));
+  await hear("Шаг 27 из 28. Метод. CycleController.again. src/demo.ts, строка 25");
+  assert.deepEqual(errors,[]);
+  console.log("Native keyboard, missing ID, empty routes, cycle, source, Impact, catalog, table and Back passed");
 }catch(e){
   // Playwright screenshots can reset native zoom. Capture only on failure.
   console.error(await size(),await page.evaluate(()=>document.activeElement.outerHTML.slice(0,140)));

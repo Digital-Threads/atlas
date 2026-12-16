@@ -190,3 +190,34 @@ export function graphqlOperations(method: MethodDeclaration, files: Map<SourceFi
     return name && /^[_A-Za-z][_0-9A-Za-z]*$/.test(name) ? [{ operation, name, decorator }] : [];
   });
 }
+
+// ts-rest returns a framework handler. Its implementation is the body of
+// this endpoint. Other callbacks inside it still have their own control flow.
+export function tsRestBody(method:MethodDeclaration) {
+  if (!method.getDecorators().length) return;
+  const named=(node:Node|undefined,expected:string)=>{
+    if(!Node.isIdentifier(node))return false;
+    const declarations=node.getSymbol()?.getDeclarations();
+    const spec=declarations?.length===1?declarations[0]:undefined;
+    return Node.isImportSpecifier(spec) && spec.getName()===expected && !spec.isTypeOnly() &&
+      !spec.getImportDeclaration().isTypeOnly() && spec.getImportDeclaration().getModuleSpecifierValue()==="@ts-rest/nest";
+  };
+  const decorators=method.getDecorators().filter(d=>named(d.getCallExpression()?.getExpression(),"TsRestHandler"));
+  if(decorators.length!==1)return;
+  const declared=decorators[0].getArguments()[0];
+  const statements=method.getStatements();
+  const last=statements.at(-1);
+  if(!declared || !Node.isReturnStatement(last))return;
+  const expr=last.getExpression();
+  const call=Node.isAwaitExpression(expr)?expr.getExpression():expr;
+  if(!Node.isCallExpression(call) || !named(call.getExpression(),"tsRestHandler") || call.getArguments().length!==2)return;
+  const [actual,body]=call.getArguments();
+  if(!Node.isArrowFunction(body) && !Node.isFunctionExpression(body))return;
+  let left:Node=declared,right:Node=actual;
+  while(Node.isPropertyAccessExpression(left) && Node.isPropertyAccessExpression(right)){
+    if(left.getName()!==right.getName())return;
+    left=left.getExpression();
+    right=right.getExpression();
+  }
+  if(Node.isIdentifier(left) && Node.isIdentifier(right) && left.getSymbol() && left.getSymbol()===right.getSymbol())return body;
+}

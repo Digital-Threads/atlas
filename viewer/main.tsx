@@ -1,8 +1,14 @@
+import { applicationLabel } from "./application-label";
+import { serviceTitle } from "./topology";
+import { fieldText } from "./data-fields";
 import { cleanSearch, findRoutes } from "./find";
 import type { Item } from "../src/core/impact";
+import { matchingContracts } from "../src/core/request-flow";
+import { ClientCallers } from "./clients";
 import { RequestSummary } from "./request-summary";
 import { LanguageButton } from "./language";
 import { msg } from "./i18n";
+import { StepLink, stepFragment } from "./step-link";
 import { StepPicker } from "./step-picker";
 import { TableRequests } from "./table-requests";
 import { batchSize } from "./request-settings";
@@ -47,7 +53,7 @@ function category(route: RequestIndex["routes"][number]) {
   return "HTTP";
 }
 
-function Search({ index, choose, close }: { index: RequestIndex; choose: (id: string) => void; close: () => void }) {
+function Search({ index, choose, close, searchAll }: { searchAll:(query:string,mode?:"source")=>void; index: RequestIndex; choose: (id: string) => void; close: () => void }) {
   const [text, setText] = useState("");
   const [cursor, setCursor] = useState<number>();
   const [kind, setKind] = useState("");
@@ -59,7 +65,7 @@ function Search({ index, choose, close }: { index: RequestIndex; choose: (id: st
     const groups = new Map<string, { name: string; count: number }>();
     for (const route of index.routes) {
       const id = route.app?.id ?? "?";
-      const group = groups.get(id) ?? { name: route.app?.name ?? msg("Не определено"), count: 0 };
+      const group = groups.get(id) ?? { name: applicationLabel(index,route) ?? msg("Не определено"), count: 0 };
       group.count++;
       groups.set(id, group);
     }
@@ -86,10 +92,14 @@ function Search({ index, choose, close }: { index: RequestIndex; choose: (id: st
   return <Dialog className="route-picker" title={msg("Поиск маршрута")} close={close}>
     <div className="sr-only" role="status" aria-atomic="true">{list.length ? <>
       {selected >= 0 ? <>{msg("Маршрут")+" "}{selected+1}{" "+msg("из")+" "}{list.length}. {list[selected].label}
-        {list[selected].app?.name && " · "+list[selected].app?.name}</> : <>{msg("Найдено")+" "}{list.length}{msg(". Выберите маршрут.")}</>}
+        {applicationLabel(index,list[selected]) && " · "+applicationLabel(index,list[selected])}</> : <>{msg("Найдено")+" "}{list.length}{msg(". Выберите маршрут.")}</>}
     </> : msg("Маршрутов не найдено")}</div>
     <div className="search-field">
       <SearchField input={input} label={msg("Найти маршрут")} placeholder={msg("Адрес, обработчик или приложение")}
+        onPaste={e=>{
+          const fragment=stepFragment(e.clipboardData.getData("text/plain").trim());
+          if(fragment){e.preventDefault();close();location.hash=fragment;}
+        }}
         value={text} change={query => {setText(cleanSearch(query)); resetList();}}
         onKeyDown={e => {
           if (e.nativeEvent.isComposing) return;
@@ -125,13 +135,17 @@ function Search({ index, choose, close }: { index: RequestIndex; choose: (id: st
       {exactCount > 1 && <p role="status">{msg("Этот адрес есть в нескольких вариантах. Выберите нужный.")}</p>}
       {!list.length && <p>{msg("Маршрутов не найдено. Попробуйте часть адреса.")}</p>}
       {list.slice(0, limit).map((r, i) => <Button key={r.id} id={"result-" + i} className={selected === i ? "hit" : ""}
-        onClick={() => choose(r.id)}><strong>{r.label}</strong>{scoped && <b>{r.app?.name ?? msg("Приложение неизвестно")}</b>}
+        onClick={() => choose(r.id)}><strong>{r.label}</strong>{scoped && <b>{applicationLabel(index,r) ?? msg("Приложение неизвестно")}</b>}
         <small>{r.addressUnknown ? msg("Адрес не определён") : r.handlers.map(h => h.label).join(", ")}</small>
         {!!r.constraints?.length && <small>{r.constraints.join(" · ")}</small>}
         {r.app && <small>{r.app.file} · L{r.app.line}</small>}</Button>)}
       {list.length > limit && <Button variant="link" onClick={() => setLimit(limit + 50)}>{msg("Показать ещё")+" "}{Math.min(50, list.length - limit)}
       </Button>}
     </div>
+    {!list.length && text.trim().length>=3 && <Button variant="link" className="search-source" onClick={()=>{close();searchAll(text,"source");}}>
+      <Icon name="call"/>{msg("Искать в коде")}</Button>}
+    {!!text.trim() && <Button variant="link" className="search-all" onClick={()=>{close();searchAll(text);}}>
+      <Icon name="search"/>{msg("Искать во всей системе")}</Button>}
   </Dialog>;
 }
 
@@ -230,6 +244,7 @@ function Source({ index, step, edge, steps, select }: {
     </Segments>}
     <div className="source">
       <div className="file"><Icon name="file" size={15}/><span>{method?.file ?? origin.file}</span><b> L{line}</b></div>
+      {method?.code.endsWith("\n...") && <p>{msg("Конец кода не вошёл в снимок. Сверьте полный файл.")}</p>}
       {available ? <div className="code" ref={ref}>{lines.map((text, i) => {
         const n = method.line + i;
         const matches = (s:FlowStep) => s.evidence[0].owner === owner && s.evidence[0].lines[0] === n;
@@ -250,6 +265,7 @@ function selectedStep(route:string, step:number):Focus {
 function readFocus(index: RequestIndex): Focus | undefined {
   const query = new URLSearchParams(location.hash.slice(1));
   const route = query.get("route");
+  if (query.has("snapshot") && query.get("snapshot")!==index.snapshot) return;
   if (!route || !requestEntry(index,route)) return;
   const handler = query.get("handler") ?? undefined;
   const step = Number(query.get("step"));
@@ -281,6 +297,7 @@ function writeFocus(focus: Focus, replace: boolean, module?:Item) {
     source?.tab==="all" && source.query ? {back:source.id?"К карточке":"К результатам поиска",title:source.query} :
     source?.tab==="data" ? {back:"К таблице",title:msg("Данные")} :
     source?.tab==="flows" ? {back:source.id?"К карточке":"К списку",title:msg("API и события")} :
+    source?.tab==="home" && source.mode==="clients" ? {back:"К экрану",title:source.pick?.split("#").at(-1) || msg("От экрана до данных")} :
     source?.tab==="home" || !location.hash ? {back:"К обзору",title:source?.project ?? window.__ATLAS_FLOW__?.project ?? "Atlas"} : undefined;
   const trail=trailState(origin,!source,replace);
   window.history[replace ? "replaceState" : "pushState"]({trail,batch:focus.batch}, "", "#" + params.toString());
@@ -351,6 +368,7 @@ function Explorer({ index, initial, appearance }: {
   const selected = focus.step;
   const step = steps[selected];
   const current = useMemo(() => requestEntry(index,focus.route)!,[index,focus.route]);
+  const hasObservations=steps.some(s=>s.observations);
   const scoped = useMemo(() => index.routes.some(r => r.app?.id !== current.app?.id),[index,current]);
   const background=current.trigger;
   const [method,path]=background ? [background.type==="grpc" ? "gRPC" : kinds[background.type],current.label] : current.label.split(/ (.*)/);
@@ -477,7 +495,11 @@ function Explorer({ index, initial, appearance }: {
         onClick={() => { setPlaying(false); setCustomize(true); }}/>
       <a className="overview" href="./index.html#tab=code&mode=files">{msg("Файлы проекта ↗")}</a>
     </header>
-    {focus.via && !page && !(focus.effect && trail && !history.length) ? <div className="context-trail">
+    {!page && history.length>0 && steps[1]?.rule==="grpc.factory" && history.at(-1)?.route!==focus.route ?
+      <div className="context-trail">
+        <Button variant="link" onClick={back}><Icon name="left"/>{msg("К месту вызова")}</Button>
+        <span>{msg("Возможный обработчик")}</span><Icon name="right"/><strong>{current.label}</strong>
+      </div> : focus.via && !page && !(focus.effect && trail && !history.length) ? <div className="context-trail">
       <Button variant="link" onClick={()=>go({route:focus.route,handler:focus.handler,step:0,batch:focus.batch})}>
         <Icon name="left"/>{msg("К основному пути")}</Button>
       <span>{focus.effect ? msg("Путь к действию") : background ? msg("Возможная ветка") : msg("Возможная ветка запроса")}</span><Icon name="right"/><strong className="branch-label">{steps[focus.via.length+1]?.label}</strong>
@@ -487,7 +509,13 @@ function Explorer({ index, initial, appearance }: {
     {customize && <Appearance {...appearance} close={() => setCustomize(false)}/>}
     {page && <CatalogDialog customize={()=>setCustomize(true)} page={page} index={index} move={browse} close={() => browse(undefined)}
       search={scope.routes.length ? open : undefined} choose={(route,step,module,handler,via)=>go({...selectedStep(route,step),handler,via,effect:!!via},module)}/>}
-    {picker && <StepPicker hidden={picker.branch ?
+    {picker && <StepPicker index={index} follow={via=>{
+      setPicker(undefined);
+      go({route:focus.route,handler:focus.handler,step:via.length+1,via,effect:true,batch:Math.max(batchSize,via.length+2)});
+    }} open={(id,line)=>{
+      setPicker(undefined);
+      browse({tab:"all",id,line:String(line)},false,{back:"К разбору запроса",title:current.label});
+    }} hidden={picker.branch ?
       steps.length-branchView(steps,selected).visible.length : 0} {...{steps,selected,extend,unloaded}} more={issues.includes("limit")} parent={picker.parent}
       close={()=>setPicker(undefined)} choose={i=>{setPicker(undefined);select(i);}}/>}
     {branch && <Dialog className="branch-dialog" title={msg("Выбор шага")} close={()=>setBranch(false)}>
@@ -509,22 +537,22 @@ function Explorer({ index, initial, appearance }: {
         </Button>;
       })}
     </Dialog>}
-    {search && <Search index={scope} choose={route => go({ route, step: 0 })} close={() => setSearch(false)}/>}
+    {search && <Search index={scope} searchAll={(query,mode)=>browse({tab:"all",query,mode},false,{back:"К разбору",title:current.label})} choose={route => go({ route, step: 0 })} close={() => setSearch(false)}/>}
     <nav aria-label={pathLabel}>
       {history.length > 0 && <IconButton name="back" label={msg("Назад к предыдущему пути")} onClick={back}/>}
       <Button className="route" onClick={()=>background?browse({tab:background.type==="grpc" ? "code" : "flows",id:current.id},false,{back:"К разбору",title:current.label}):open()} title={current.label}>
         <b>{method}</b><strong>{path}</strong>
-        {!background && scoped && <small title={current.app?.file ?? msg("Приложение неизвестно")}>{current.app?.name ?? msg("Не определено")}</small>}
+        {!background && scoped && <small title={current.app?.file ?? msg("Приложение неизвестно")}>{applicationLabel(index,current) ?? msg("Не определено")}</small>}
         <Icon name="search" size={15}/>
       </Button>
       {focus.handler && current.handlers.length>1 && <Button variant="link" className="variants" onClick={() => go({ route: focus.route, step: 0 })}>{msg("Обработчики ·")+" "}{current.handlers.length}</Button>}
       <div className="transport">
-        {steps.length>7 && <Button variant="outline" className="jump-step" aria-haspopup="dialog" aria-label={msg("Найти шаг")}
+        {steps.length>1 && <Button variant="outline" className="jump-step" aria-haspopup="dialog" aria-label={msg("Найти шаг")}
           title={msg("Найти шаг по номеру, методу или файлу")} onClick={()=>findStep()}>
           <Icon name="search" size={15}/><strong>{msg("Шаг")+" "}</strong>{selected+1} / {steps.length}{issues.includes("limit") && "+"}
         </Button>}
-        <span className={steps.length>7?"sr-only":undefined} role="status" aria-atomic="true">{msg("Шаг")+" "}{step ? selected + 1 : 0}{" "+msg("из")+" "}{steps.length}{issues.includes("limit") && "+"}
-          {step && <span className="sr-only">. {stepName(step)}. {title(step)}. {step.inferred && (msg("Предположение.")+" ")}{step.evidence[0].file}{msg(", строка")+" "}{step.evidence[0].lines[0]}</span>}
+        <span className={steps.length>1?"sr-only":undefined} role="status" aria-atomic="true">{msg("Шаг")+" "}{step ? selected + 1 : 0}{" "+msg("из")+" "}{steps.length}{issues.includes("limit") && "+"}
+          {step && <span className="sr-only">. {stepName(step)}. {title(step)}. {step.inferred && (msg("Предположение.")+" ")}{step.evidence[0].file}{msg(", строка")+" "}{step.evidence[0].lines[0]}{step.cycle && (". "+msg("Повторный вызов. Раскрытие цикла остановлено."))}</span>}
         </span>
         <IconButton name="left" variant="outline" label={msg("Предыдущий шаг")} disabled={!selected} onClick={() => select(selected - 1)}/>
         <IconButton name="right" variant="outline" label={msg("Следующий шаг")} disabled={last} onClick={() => select(selected + 1)}/>
@@ -543,7 +571,10 @@ function Explorer({ index, initial, appearance }: {
             <b>{i+1}</b>
             <span><small>{stepName(s)}{s.inferred && (" "+msg("· предположение"))}
               {steps.length>7 && s.parent!==undefined && (" "+msg("· из шага")+" ")+(s.parent+1)}
-              {s.order === "unknown" ? (" "+msg("· порядок неизвестен")) : s.order === "parallel" ? (" "+msg("· параллельно")) : ""}</small><strong>{title(s)}</strong></span>
+              {s.order === "unknown" ? (" "+msg("· порядок неизвестен")) : s.order === "parallel" ? (" "+msg("· параллельно")) : ""}</small><strong>{title(s)}</strong>
+              {hasObservations && i>0 && <small className="step-proof">{s.pathObservations ?
+                msg("Прослежено от входа") : s.observations ? msg("Только отдельный вызов") : msg("По коду")}</small>}
+            </span>
           </Button>)}
         </div>
         <footer><div><i/>{msg("Видно в коде")}</div><div><i className="dashed"/>{msg("Предположение")}</div>
@@ -558,14 +589,21 @@ function Explorer({ index, initial, appearance }: {
           openChildren={()=>findStep(selected)} more={issues.includes("limit")}/>
       </Graphic>}
       <aside ref={detail} aria-label={msg("Обоснование")}>
+        {selected===0 && <strong className="mobile-route-name">{current.label}</strong>}
         <div className="eyebrow">{msg("Шаг")+" "}{selected + 1} · {stepName(step)}</div>
         <h2>{selected===0 ? focus.effect ? msg("Путь к действию") : background ? msg("Как работает обработчик") : msg("Как обрабатывается запрос") : heading}</h2>
         {selected!==0 && <p>{description}</p>}
         {selected!==0 && <Button variant="link" onClick={()=>select(0)}><Icon name="back"/>{background ? msg("К началу") : msg("К сводке запроса")}</Button>}
+        {selected===0 && !focus.via && !!index.clients?.length && <ClientCallers index={index} entries={new Set([focus.route])} move={page=>browse(page,false,{back:"К разбору запроса",title:current.label})}/>}
         {selected===0 && <RequestSummary unloaded={unloaded} key={"summary:"+focus.route+":"+focus.via?.join(".")}
-          trigger={background} effect={focus.effect} main={()=>go({route:focus.route,handler:focus.handler,step:0})}
-          via={focus.via} follow={(via,effect)=>go({route:focus.route,handler:focus.handler,step:0,via,effect,batch:Math.max(batchSize,via.length+2)})} {...{steps,index,select,extend}} more={issues.includes("limit")}
+          trigger={background} inspect={route=>go({route,step:0})} effect={focus.effect} main={()=>go({route:focus.route,handler:focus.handler,step:0})}
+          via={focus.via} follow={(via,effect,atCall)=>go({route:focus.route,handler:focus.handler,step:atCall?via.length+1:0,via,effect,batch:Math.max(batchSize,via.length+2)})} {...{steps,index,select,extend}} more={issues.includes("limit")}
           open={(id,line)=>browse({tab:"all",id,line:String(line)},false,{back:"К разбору запроса",title:current.label})}/>}
+        {step.conditionalRegistration && <div className="remote" role="note">
+          <b>{msg("Подключается по условию")}</b>
+          <p>{msg("Проверьте регистрацию обработчика в модуле и журнал запуска для выбранного окружения.")}</p>
+          {step.registrationSites?.map(({file,line})=><p key={file+":"+line}>{file} · L{line}</p>)}
+        </div>}
         {step.binding && <div className="method-origin" role="note" aria-label={msg("Привязка NestJS")}>
           <Icon name="path" size={15}/><span>{step.binding.token===step.binding.implementation
             ? (step.binding.strategy==="useFactory" ? (msg("Фабрика создаёт")+" ") : (msg("Зарегистрирован класс")+" ")) + step.binding.implementation
@@ -577,7 +615,8 @@ function Explorer({ index, initial, appearance }: {
             <small>{step.gap.file} · L{step.gap.startLine}</small></span>
         </div>}
         <Badge inferred={step.inferred}>
-          {step.inferred ? (msg("≈ По правилу")+" ") + step.rule : <><Icon name="check" size={14}/> {step.gap && step.kind==="call" ? msg("Видно место вызова") : msg("Видно в коде")}</>}
+          {step.remote?.automatic || step.rule==="grpc.inferred" || step.rule==="grpc.factory" ? msg("Найдено автоматически по коду") :
+            step.inferred ? (msg("≈ По правилу")+" ") + step.rule : <><Icon name="check" size={14}/> {step.gap && step.kind==="call" ? msg("Видно место вызова") : msg("Видно в коде")}</>}
         </Badge>
         {!!issues.length && <AnalysisScope key={focus.route} {...{steps,index,issues,select}}/>}
         {step.order === "parallel" && <p className="note">{msg("Параллельная группа. Порядок завершения неизвестен.")}</p>}
@@ -606,16 +645,50 @@ function Explorer({ index, initial, appearance }: {
               {sub.destination} · {sub.channel?.group} <Icon name="right"/></Button>;
           })}
         </div> : null}
+        {step.pathObservations && <p className="observed-path">{msg("Сколько раз дошли от входа до шага")} · {step.pathObservations}</p>}
+        {step.observations && !step.pathObservations && <p>{msg("Связь наблюдалась отдельно. Цепочка от этого входа не подтверждена.")}</p>}
         {step.observations && <p>{msg("Наблюдений связи при выполнении ·")+" "}{step.observations}</p>}
         {step.remote?.observations && !step.observations && <p>{msg("Наблюдений суммарно по всем местам вызова ·")+" "}{step.remote.observations}</p>}
+        {step.rule==="http-boundary" && <p className="remote">{msg("Atlas нашёл вызов, но не смог определить адрес или параметры. Откройте строку вызова, чтобы проверить их.")}</p>}
         {step.remote && <div className="remote">
-          <b>{step.remote.source} → {step.remote.destination ?? msg("Неизвестно")}</b>
+          <b>{step.remote.applications ? serviceTitle(step.remote) : step.remote.source+" → "+(step.remote.destination ?? msg("Неизвестно"))}</b>
+          {step.remote.automatic && <p>{msg("Получатель")} · {step.label}</p>}
           {step.remote.endpoint && <p>{msg("Схема GraphQL ·")+" "}{step.remote.client}{step.remote.endpoint}</p>}
           {step.remote.rewrite && <p>{msg("На сервере после замены префикса ·")+" "}{step.remote.rewrite.path}</p>}
           <AddressSource link={step.remote} open={line=>browse({tab:"all",id:step.remote?.caller,line:String(line)})}/>
-          {step.remote.reason && !(step.remote.configuration && step.remote.reason==="missing_binding") && <p>{reasons[step.remote.reason]}</p>}
+          {step.remote.reason && !step.remote.review?.factories && !(step.remote.configuration && step.remote.reason==="missing_binding") && <p>{reasons[step.remote.reason]}</p>}
+          {step.remote.status!=="linked" && step.remote.protocol==="grpc" && <>
+            <p>{msg("В снимке нет подтверждённого обработчика gRPC. Проверьте, включены ли исходники сервера, и сверьте пакет, сервис и метод. Совпадения имени недостаточно.")}</p>
+            {step.remote.review && step.remote.review.from.length>1 && <p>{msg("Этот код вызывают несколько приложений. Проверьте адрес клиента отдельно для каждого приложения.")}</p>}
+            {!!step.remote.review?.possibleEntries.length && <div className="contract-candidates rpc-review">
+              <strong>{msg("Возможные обработчики")}</strong>
+              {step.remote.review.importHint && <p>{msg("Клиент и контроллер импортируют один модуль, совпало имя метода. Проверьте регистрацию gRPC и адрес сервера.")} <code>{step.remote.review.importHint}</code></p>}
+              {step.remote.review.possibleEntries.map(id=>{
+                const method=index.reviewMethods?.[id];
+                const factory=step.remote?.review?.factories;
+                if(method && factory?.servers[id])return <div key={id}>
+                  <p>{msg("У клиента и сервера совпала операция. Адрес и совместимость схем не подтверждены.")}</p>
+                  <small>{msg("Клиент")} · {factory.client} → {msg("Сервер")} · {factory.servers[id]}</small>
+                  <Button variant="outline" onClick={()=>go({route:id,step:1})}><span>{method.label}
+                    <small>{method.file} · L{method.line}</small></span><Icon name="right"/></Button>
+                </div>;
+                return method && <Button key={id} variant="outline" onClick={()=>browse({tab:"all",id,line:String(method.line)},false,{back:"К разбору запроса",title:current.label})}>
+                  <span>{method.label}<small>{method.file} · L{method.line}</small></span><Icon name="right"/>
+                </Button>;
+              })}
+            </div>}
+            {matchingContracts(index,step.remote).map(c=><div className="contract-candidates" key={c.id}>
+              <strong>{msg("Похожие контракты gRPC")}</strong>
+              <Button variant="link" onClick={()=>browse({tab:"flows",id:c.id},false,{back:"К разбору запроса",title:current.label})}>
+                {c.name}<small>{c.file} · L{c.line}</small>
+              </Button>
+              <p>{msg("Совпали сервис и метод. Для продолжения добавьте проект с серверной реализацией и проверьте привязку клиента.")}</p>
+            </div>)}
+            <Button variant="link" onClick={()=>browse({tab:"all",query:step.remote?.operation.split(/[./]/).pop()},false,{back:"К разбору",title:current.label})}>
+              {msg("Найти метод в других проектах")}</Button>
+          </>}
           {step.remote.contract && <Button variant="link" onClick={() => browse({tab:"flows",id:step.remote?.contract?.id})}>
-            {step.remote.contract.file} · L{step.remote.contract.startLine} · {(step.remote.contract.comparison==="client_only" ? step.remote.contract.packageVersion : step.remote.contract.version) ?? msg("версия неизвестна")}
+            {step.remote.contract.file} · L{step.remote.contract.startLine} · {(step.remote.automatic || step.remote.contract.comparison==="client_only" ? step.remote.contract.packageVersion : step.remote.contract.version) ?? msg("версия неизвестна")}
           </Button>}
           <ContractVersion contract={step.remote.contract}/>
           <Button variant="link" onClick={() => browse({tab:"home",link:step.remote?.id},false,{back:"К разбору",title:current.label})}>{msg("Связи сервисов")+" "}<Icon name="right"/></Button>
@@ -630,11 +703,18 @@ function Explorer({ index, initial, appearance }: {
         </div>}
         {current.contractSource && <p>{msg("Контракт ·")+" "}{current.contractSource.file} · L{current.contractSource.startLine}</p>}
         {issues.includes("limit") && <Button variant="outline" onClick={extend}>{msg("Показаны первые")+" "}{steps.length}{" "+msg("шагов · Загрузить ещё")}</Button>}
+        <StepLink key={focus.route+":"+focus.via?.join(".")+":"+selected} snapshot={index.snapshot}/>
         {step.parent !== undefined && <Button variant="link" className="parent" onClick={() => select(step.parent!)}><Icon name="back"/>{msg("К шагу")+" "}{step.parent + 1} · {title(steps[step.parent])}</Button>}
         {["read", "write"].includes(step.kind) && <>
+          {step.fields && <p className="note">{fieldText(step.fields)}</p>}
           <Button variant="link" onClick={()=>browse({tab:"data",root:step.target,section:"code",access:step.kind})}>
             <Icon name="read"/>{msg("Открыть таблицу")+" "}{step.label}<Icon name="right"/>
           </Button>
+          {!!index.insertMigrations?.[step.target] && <Button variant="link" onClick={()=>browse(
+            {tab:"data",mode:"migrations",root:step.target,status:"insert",direction:"desc"},false,
+            {back:"К разбору запроса",title:current.label})}>
+            <Icon name="history"/>{msg("Какие миграции добавляют записи")} · {index.insertMigrations[step.target]}<Icon name="right"/>
+          </Button>}
           <TableRequests key={step.id} index={index} table={step.target} choose={(route,n,_,handler,via)=>go({...selectedStep(route,n),handler,via,effect:!!via})}/>
         </>}
         <Button variant="link" className="show-object" onClick={() => browse({tab:"all",id:step.target})}>{msg("Связи и влияние")+" "}<Icon name="right"/></Button>
@@ -684,11 +764,15 @@ function Viewer({ index }: { index: RequestIndex }) {
     return () => window.removeEventListener("popstate", pop);
   }, [index]);
   const scope=useRouteScope(index,page);
+  const shared=new URLSearchParams(location.hash.slice(1));
+  if(!route && shared.has("snapshot") && (shared.get("snapshot")!==index.snapshot || shared.has("route")))
+    return <section className="empty"><h1>{msg("Ссылка относится к другому снимку или недоступному запросу.")}</h1>
+      <a href="./index.html">{msg("Обзор проекта")}</a></section>;
   if (route) return <Explorer index={index} initial={route} appearance={appearance}/>;
   return <>
     <CatalogDialog index={index} page={page} move={move} choose={choose}
       search={scope.routes.length ? ()=>setSearch(true) : undefined} customize={()=>setCustomize(true)}/>
-    {search && <Search index={scope} choose={id=>choose(id,0)} close={()=>setSearch(false)}/>}
+    {search && <Search index={scope} searchAll={(query,mode)=>move({tab:"all",query,mode})} choose={id=>choose(id,0)} close={()=>setSearch(false)}/>}
     {customize && <Appearance {...appearance} close={()=>setCustomize(false)}/>}
   </>;
 }

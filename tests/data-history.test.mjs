@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildCatalog, historyTable, indexCatalog, removed } from "../dist/index.js";
+import { buildRequestIndex, buildCatalog, historyTable, indexCatalog, removed } from "../dist/index.js";
 import { scanSource } from "./fixtures/scan-source.mjs";
 import { changes } from "./fixtures/data-history.mjs";
 
@@ -101,4 +101,19 @@ test("multiple ALTER and DROP targets, quoted DDL on a cluster and an explicit v
   assert.ok(!nodes.has("table:old_a"));
   assert.equal(nodes.get("table:db.incoming").clickhouse.engine,"MergeTree()");
   assert.deepEqual(nodes.get("materialized_view:db.forward").clickhouse.sources,["db.incoming"]);
+});
+
+test("Insert history counts forward files per table, exposes identifiers and keeps values private",async()=>{
+  const {graph}=await scanSource({
+    "migrations/001.sql":'CREATE TABLE events (id int, "startAt" text); CREATE TABLE logs (id int);',
+    "migrations/002.sql":'INSERT INTO public.events (id, "startAt") VALUES (1, now()),(2, coalesce(null, now())) ON CONFLICT (id) DO NOTHING;\nINSERT INTO events(id,"startAt") VALUES(3, \'private text ON CONFLICT DO NOTHING\');\n-- migrate:down\nINSERT INTO logs(id) VALUES(4);',
+    "migrations/003.sql":'UPDATE events SET id=2; INSERT INTO logs (id) VALUES (9);',
+  });
+  const catalog=buildCatalog(graph);
+  const ops=indexCatalog(catalog).nodes.get("migration:migrations/002.sql").migration.operations;
+  assert.deepEqual(ops[0].columns,["id","startAt"]);
+  assert.equal(ops[0].skipConflict,true);
+  assert.equal(ops[1].skipConflict,undefined);
+  assert.equal(JSON.stringify(catalog).includes("private text"),false);
+  assert.deepEqual(buildRequestIndex(graph).insertMigrations,{"table:events":1,"table:logs":1});
 });

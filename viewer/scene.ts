@@ -24,9 +24,13 @@ export const gapTitles = {
 };
 
 export function stepName(step: FlowStep) {
-  if (step.branch) return step.branch==="catch" ? msg("Обработка ошибки") : msg("Вызов в callback");
+  if (step.branch && !step.remote) return step.branch==="catch" ? msg("Обработка ошибки") : msg("Вызов в callback");
   if (step.gap) return gapTitles[step.gap.kind];
-  if (step.remote) return (protocols[step.remote.protocol]) + " · " + (step.remote.destination ?? "?");
+  if (step.remote) return [protocols[step.remote.protocol],step.remote.applications?.to ?? step.remote.destination ?? msg("Адресат не подтверждён"),
+    step.branch==="catch"?msg("Обработка ошибки"):step.branch?msg("Вызов в callback"):undefined].filter(Boolean).join(" · ");
+  if(step.rule==="go.handler")return step.kind==="entry"?"HTTP · Go":msg("Обработчик")+" · Go";
+  if(step.rule==="grpc.factory" || step.rule==="grpc.inferred")return step.kind==="entry"?"gRPC":msg("Обработчик gRPC");
+  if (step.rule==="function") return msg("Функция");
   if (step.rule==="consumer") return msg("Обработчик");
   if (step.kind==="entry" && step.rule==="grpc") return "gRPC";
   if (step.kind==="entry" && ["queue","scheduled_job","message_topic"].includes(step.rule)) return kinds[step.rule];
@@ -56,9 +60,14 @@ export function describe(step: FlowStep) {
   if (step.gap) {
     return [label,explainGap(step.gap)];
   }
+  if (step.remote?.automatic) return [label,msg("По контракту и регистрации сервера возможен переход к")+" "+step.label+msg(". Фактический вызов не проверялся.")];
+  if(step.rule==="grpc.inferred")return [label,msg("Метод найден по импорту контроллера, пакету сервера и установленному контракту. Проверьте регистрацию при запуске.")];
+  if(step.rule==="grpc.factory")return [label,msg("Фабрика gRPC возвращает обработчик. Проверьте подключение к серверу и версию контракта.")];
+  if (step.rule==="go.handler")return [label,msg("Регистрация маршрута Go. Внешний префикс, домен и условия подключения проверьте в коде маршрутизатора.")];
   if (step.remote) return [label, step.remote.status === "linked"
     ? (msg("Привязка клиента и объявление операции ведут к")+" ") + step.label + msg(". Фактический вызов не проверялся.")
     : (msg("Найден клиент")+" ") + step.remote.client + msg(". Путь заканчивается на границе сервиса.")];
+  if (step.rule==="function") return [label,msg("Вызов функции. Откройте определение, чтобы проверить условия и возвращаемое значение.")];
   if (step.rule === "graphql.resolver") return [msg("Операция GraphQL"), msg("Публичное поле связано с методом резолвера по декоратору.")];
   if (step.rule === "resolver") return [msg("Резолвер GraphQL"), (msg("Метод")+" ") + label + (" "+msg("обрабатывает выбранное поле."))];
   if (step.rule==="consumer" && step.evidence[0].rule==="grpc")

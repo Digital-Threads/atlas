@@ -5,14 +5,19 @@ import { inspectDirectories, selectProjects, type Candidate } from "../workspace
 export const russian = /^ru(?:[._-]|$)/i.test(process.env.LC_ALL || process.env.LC_MESSAGES || process.env.LANG || "");
 
 export async function chooseProjects(options:{path:string;output:string;ignore:string[];all?:boolean;projects?:string}) {
-  const {projects:found,unrecognized}=await inspectDirectories(options.path,options.ignore,options.output);
+  const {projects:found,unrecognized,ignored}=await inspectDirectories(options.path,options.ignore,options.output);
   if(!found.length){
     if(options.projects)throw new Error((russian ? "В этой папке нет списка отдельных проектов." : "No separate projects were found here."));
     return;
   }
   if(unrecognized.length)console.log((russian ? "Без признаков проекта или поддерживаемого кода · " : "No project markers or supported code · ")+unrecognized.join(", "));
   const directory=await realpath(options.path);
-  const result=(projects:Candidate[])=>({directory,projects,discovered:found.length});
+  const result=(projects:Candidate[])=>{
+    const chosen=new Set(projects.map(p=>p.id));
+    return {directory,projects,discovered:found.length,discovery:{
+      unrecognized,ignored,unselected:found.filter(p=>!chosen.has(p.id)).map(p=>p.path),
+    }};
+  };
   if(options.projects!==undefined){
     if(!options.projects.trim())throw new Error((russian ? "Укажите номера проектов или --all." : "Specify project numbers or --all."));
     return result(selectProjects(found,options.projects,russian));

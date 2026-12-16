@@ -3,7 +3,7 @@ import type {WorkspaceSnapshot,WorkspaceLink} from "./types.js";
 function state(link:WorkspaceLink) {
   return {status:link.status,reason:link.reason,operation:link.operation,protocol:link.protocol,
     destination:link.destination,handler:link.handler,entry:link.entry,group:link.channel?.group,
-    candidates:link.candidates,server:link.server};
+    candidates:link.candidates,server:link.server,addressConflict:link.addressConflict};
 }
 
 // Compare the same graph edge. One producer may have multiple subscriptions

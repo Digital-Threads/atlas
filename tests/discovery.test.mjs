@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readFile, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import test from "node:test";
-import { discoverProjects } from "../dist/index.js";
+import { buildRequestIndex, discoverProjects } from "../dist/index.js";
 import { scanSource, writeSources } from "./fixtures/scan-source.mjs";
 
 function scan(cwd,...args) {
@@ -41,11 +41,17 @@ test("plain scan lists every independent root and requires a selection before in
   const selected=await report();
   assert.deepEqual(selected.workspace.projects.map(p=>p.id),["a","c","d","e"]);
   assert.equal(selected.workspace.discovered,8);
+  const scope=selected.workspace.discovery;
+  assert.deepEqual(scope.unrecognized,["notes"]);
+  assert.deepEqual(scope.unselected,["b","f","scripts","team/g"]);
+  assert.ok(scope.ignored>=2);
+  assert.doesNotMatch(JSON.stringify(scope),/private|_secrets|node_modules/);
   assert.ok(!selected.nodes.some(n=>n.file?.startsWith("b/") || n.file==="a/src/value.ts"));
   const all=scan(root,...flags,"--all");
   assert.equal(all.status,0,all.stderr);
   const graph=await report();
   assert.deepEqual(graph.workspace.projects.map(p=>p.id),found.map(p=>p.id));
+  assert.deepEqual(graph.workspace.projects.map(p=>p.directory??p.id),found.map(p=>p.path));
   assert.ok(!graph.nodes.some(n=>n.file===found.at(-1).id+"/src/value.ts"));
   const single=scan(root,"--single","--ignore","report/");
   assert.equal(single.status,0,single.stderr);
@@ -98,4 +104,36 @@ test("conditional module members are possible registrations without unconditiona
   const conditional=links.filter(e=>e.type==="references" && e.metadata.conditional);
   assert.deepEqual(conditional.map(e=>e.to).sort(),["controller:Backup","controller:Worker"]);
   assert.ok(conditional.every(e=>e.metadata.evidence.startLine>0));
+  const handler=()=>buildRequestIndex(graph).background.flatMap(r=>r.handlers).find(h=>h.label==="Worker.handle");
+  assert.equal(handler().conditionalRegistration,true);
+  const site=conditional.find(e=>e.to==="controller:Worker").metadata.evidence;
+  assert.deepEqual(handler().registrationSites,[{file:"src/main.ts",line:site.startLine}]);
+  // The receiving controller is conditional even when reached through an
+  // explicit binding from a different project's request.
+  graph.edges.push({id:"remote",from:"method:PublicController.list",to:"method:Worker.handle",type:"calls",
+    metadata:{workspaceLink:{status:"linked",protocol:"grpc"},evidence:{file:"src/main.ts",startLine:2}}});
+  const remote=()=>buildRequestIndex(graph).methods["method:PublicController.list"].actions[0];
+  assert.equal(remote().conditionalRegistration,true);
+  assert.deepEqual(remote().registrationSites,handler().registrationSites);
+  graph.edges.push({id:"also-registered",from:"module:OrdersModule",to:"controller:Worker",type:"contains"});
+  assert.equal(handler().registrationSites,undefined);
+  assert.equal(remote().conditionalRegistration,undefined);
+  assert.equal(handler().conditionalRegistration,undefined);
+});
+
+test("nested ignore rules keep generated test artifacts out of the snapshot without hiding sibling code", async()=>{
+  const {graph}=await scanSource({
+    ".gitignore":"**/private.ts\n",
+    "tests/browser/.gitignore":"/test-results/\n*.tmp.ts\n!kept.tmp.ts\n!private.ts\n",
+    "tests/browser/test-results/.playwright-artifacts-0/traces/resources/test.json":"{}",
+    "tests/browser/test-results/.last-run.json":"{}",
+    "tests/browser/run.tmp.ts":"export const ignored=true",
+    "tests/browser/private.ts":"export const excluded=true",
+    "tests/browser/kept.tmp.ts":"export const keep=true",
+    "tests/browser/nested/test-results/suite.ts":"export const nested=true",
+    "tests/integration/test-results/suite.ts":"export const sibling=true",
+  });
+  assert.deepEqual(graph.nodes.filter(n=>n.type==="file" && n.id.startsWith("file:tests/")).map(n=>n.id).sort(),[
+    "file:tests/browser/kept.tmp.ts","file:tests/browser/nested/test-results/suite.ts","file:tests/integration/test-results/suite.ts",
+  ]);
 });

@@ -1,3 +1,4 @@
+import { applicationLabel } from "./application-label";
 import { msg } from "./i18n";
 import { useMemo } from "react";
 import { requestFlow, type FlowStep, type RequestIndex } from "../src/core/request-flow";
@@ -30,10 +31,16 @@ function examples(index:RequestIndex, project?:string, app?:string) {
       route.unknownConstraint || route.app?.prefixUnknown) continue;
     const method=index.methods[route.handlers[0].target];
     if (!method) continue;
-    const direct=method.actions.some(a=>!a.site.context.length && !a.inferred &&
+    // Prefer an example that can be followed into local or linked code.
+    // Probes remain available when those are the only usable entries.
+    const direct=method.actions.filter(a=>!a.site.context.length && !a.inferred &&
       (a.kind==="call" ? !!index.methods[a.target] : a.kind!=="config"));
-    const score=(direct ? 8 : 0) + (/^(GET |Query )/.test(route.label) ? 2 : 0) +
-      (route.app ? 1 : 0) - (/\/(health|metrics|ping)(\/|$)/i.test(route.label) ? 16 : 0);
+    const continues=direct.some(a=>!a.remote || a.remote.status==="linked");
+    const handoff=method.actions.some(a=>a.remote?.automatic && !a.site.context.includes("callback") &&
+      !a.site.context.includes("catch") && !!index.methods[a.target]);
+    const probe=/^(GET|HEAD) \/$|\/(healthz?|health-?check|metrics|ping|readyz?|livez?|liveness|readiness)(\/|$)/i.test(route.label);
+    const score=(handoff?14:continues ? 12 : direct.length ? 8 : 0) + (/^(GET |Query )/.test(route.label) ? 2 : 0) +
+      (route.app ? 1 : 0) + (route.contractSource ? 2 : 0) - (probe ? 20 : 0);
     candidates.push({route,score});
   }
   return candidates.sort((a,b)=>b.score-a.score || a.route.label.length-b.route.label.length);
@@ -43,7 +50,8 @@ function branch(steps:FlowStep[],index:RequestIndex) {
   // A sibling or a grandchild would imply a different call site.
   const direct=steps.findIndex(s=>s.parent===1 && !s.inferred && s.order==="source" &&
     (s.kind==="call" ? !!index.methods[s.target] : s.kind!=="config"));
-  const child=direct<0 ? steps.findIndex(s=>s.parent===1) : direct;
+  const handoff=steps.findIndex(s=>s.parent===1 && s.remote?.automatic && !s.gap);
+  const child=handoff>=0?handoff:direct<0 ? steps.findIndex(s=>s.parent===1) : direct;
   return child<0 ? [0,1] : [0,1,child];
 }
 
@@ -57,9 +65,11 @@ export function RequestPreview({index,page,project,move,choose,hasEntries}:Props
     <Button variant="link" onClick={()=>move({tab:"flows",project,app:page.app})}>{msg("К запросам")}<Icon name="right"/></Button>
   </div> : null;
   const ids=branch(flow.steps,index);
-  const app=route.app?.name;
-  const context=route.project && app?.startsWith(route.project+" / ") ? app :
-    [route.project,app].filter(Boolean).join(" · ");
+  const app=applicationLabel(index,route);
+  const member=index.workspace?.projects.find(p=>p.id===route.project);
+  const projectName=member?.directory??route.project;
+  const context=projectName && (app===projectName || app?.startsWith(projectName+" / ") || app?.endsWith(" · "+projectName)) ?
+    app : [projectName,app].filter(Boolean).join(" · ");
   function cycle(delta:number) {
     const next=samples[(position+delta+samples.length)%samples.length].route;
     move({...page,sample:next.id},true);
@@ -77,7 +87,7 @@ export function RequestPreview({index,page,project,move,choose,hasEntries}:Props
     <div className="preview-branch">
       {ids.map(id=>{
         const step=flow.steps[id];
-        const label=step.kind==="entry" ? (route.type==="graphql_operation" ? "GraphQL" : "HTTP") : names[step.kind];
+        const label=step.remote?.automatic?"gRPC → "+step.remote.applications?.to:step.kind==="entry" ? (route.type==="graphql_operation" ? "GraphQL" : "HTTP") : names[step.kind];
         const hint=step.inferred?(" "+msg("· предположение")):step.order==="parallel"?(" "+msg("· параллельно")):
           step.order==="unknown"?(" "+msg("· возможная ветка")):step.condition?(" "+msg("· после успеха")):"";
         return <Button key={id} className="preview-node" onClick={()=>choose(route.id,id)}>

@@ -8,7 +8,7 @@ export interface Candidate { id:string; path:string; kind:"repo"|"project"|"sour
 
 const markers=new Set(["package.json","nest-cli.json","nx.json","pnpm-workspace.yaml","go.mod","pom.xml",
   "pyproject.toml","Cargo.toml","composer.json","settings.gradle","settings.gradle.kts","buf.yaml"]);
-const code=/^(?:dockerfile|jenkinsfile)$|\.(?:ts|js|prisma|sql|proto|tf|hcl|ya?ml|toml|sh|tpl)$/i;
+const code=/^(?:dockerfile|jenkinsfile)$|\.(?:tsx?|jsx?|graphql|gql|prisma|sql|proto|tf|hcl|ya?ml|toml|sh|tpl)$/i;
 export function directoryId(path:string) {
   if (/^[a-zA-Z0-9_][\w.-]*$/.test(path)) return path;
   const name=basename(path).replace(/[^\w.-]+/g,"-").replace(/^[-.]+/,"") || "project";
@@ -23,6 +23,8 @@ export async function discoverProjects(root:string, ignore:string[]=[], output="
 
 export async function inspectDirectories(root:string,ignore:string[],output:string) {
   const unrecognized:string[]=[];
+  // Report counts only for excluded trees. Their names and contents may be private.
+  let ignored=0;
   const skip=exclusions(ignore);
   const destination=resolve(root,output);
   const projects:Candidate[]=[];
@@ -43,7 +45,8 @@ export async function inspectDirectories(root:string,ignore:string[],output:stri
       if(e.isSymbolicLink() || e.name.startsWith(".") || Array.from(e.name).some(c=>c.charCodeAt(0)<32 || c.charCodeAt(0)===127))continue;
       const rel=path?path+"/"+e.name:e.name;
       if(e.isFile() && code.test(e.name) && !exclude(rel)) sources=true;
-      if(!e.isDirectory() || ignoredDirectory(e.name) || exclude(rel+"/") || resolve(root,rel)===destination)continue;
+      if(!e.isDirectory() || resolve(root,rel)===destination)continue;
+      if(ignoredDirectory(e.name) || exclude(rel+"/")) {ignored++;continue;}
       const before=projects.length;
       const hasSources=await walk(rel,exclude);
       if(!path && hasSources) projects.push({id:directoryId(rel),path:rel,kind:"sources"});
@@ -54,9 +57,9 @@ export async function inspectDirectories(root:string,ignore:string[],output:stri
   }
   await walk("",skip);
   // A loose source tree without independent roots is one project.
-  if(!projects.some(p=>p.kind!=="sources"))return {projects:[],unrecognized:[]};
+  if(!projects.some(p=>p.kind!=="sources"))return {projects:[],unrecognized:[],ignored};
   projects.sort((a,b)=>a.path<b.path?-1:a.path>b.path?1:0);
-  return {projects,unrecognized:unrecognized.sort()};
+  return {projects,unrecognized:unrecognized.sort(),ignored};
 }
 
 export function selectProjects(projects:Candidate[],answer:string,russian=false) {

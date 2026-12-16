@@ -56,3 +56,8 @@
 .topo-heading .topo-more {margin-left:auto; flex:none}
 .topology .map-tools .btn {white-space:nowrap; width:auto}
 .catalog:focus-visible {outline:none}
+.topo-context .topo-mismatch {display:flex;align-items:start;gap:6px;font-size:13px;line-height:1.5;overflow-wrap:anywhere;color:var(--inference);background:var(--inference-bg);border-radius:var(--button-radius);padding:10px;margin-bottom:10px}
+.topo-mismatch svg {flex:none;margin-top:2px}
+@media(max-width:760px) {
+  .topo-main[data-single-side=true] {height:clamp(334px,42dvh,385px)}
+}

@@ -110,6 +110,7 @@ input {flex:1; min-width:0; font-size:16px; border:0; outline:none; background:v
 .results b {display:inline-block; margin-left:8px}
 .route small {max-width:30vw; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
 .results .hit {background:var(--active); box-shadow:inset 3px 0 var(--accent)}
+.route-picker :is(.search-all,.search-source) {min-height:44px;flex:none;border-top:1px solid var(--line);border-radius:0}
 dialog.route-picker {width:min(660px,96vw)}
 .search-field {padding:14px; gap:10px; background:var(--canvas)}
 .search-field>.btn {padding:0; min-width:36px; color:var(--muted)}
@@ -438,6 +439,13 @@ details.analysis-scope p {font-size:13px;margin:0 0 10px}
   .btn.language-button {min-width:44px;min-height:44px}
 }
 
+.step-link {font-size:13px;margin:10px 0;color:var(--body)}
+.step-link summary {color:var(--accent-text);cursor:pointer;padding:9px 0}
+.step-link .portable-toggle {display:flex;align-items:center;gap:8px;cursor:pointer;min-height:44px}
+.step-link input {width:100%;padding:8px;background:var(--surface);border:1px solid var(--line);border-radius:var(--button-radius);font:inherit;color:var(--ink);margin:7px 0}
+.outcome-overview {display:grid;gap:4px;padding:12px;background:var(--active);color:var(--ink);border-radius:var(--button-radius);margin-bottom:10px;overflow-wrap:anywhere}
+.outcome-overview .btn {justify-self:start;white-space:normal}
+.request-summary .effect-owner {color:var(--ink)}
 .request-summary {font-size:13px;margin:14px 0;line-height:1.45}
 .request-summary h3 {margin-bottom:6px}
 .request-summary p {margin:6px 0 10px;color:var(--body);font-size:13px}
@@ -489,3 +497,17 @@ details.analysis-scope p {font-size:13px;margin:0 0 10px}
   .steps[data-effect=true] button { min-height:54px; padding-block:6px; gap:8px }
   .steps[data-effect=true] strong { line-height:1.3; text-wrap:balance }
 }
+.external-example pre,.execution-facts code {display:block;font:12px/1.55 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;background:var(--canvas);color:var(--ink);padding:8px;border-radius:var(--button-radius)}
+.external-example summary {cursor:pointer;line-height:1.55;color:var(--accent-text);padding:8px 0}
+.trace-guide small {display:block;margin:10px 0 4px;color:var(--muted)}
+.execution-facts[open] {padding-bottom:12px}
+.execution-facts summary {overflow-wrap:anywhere}
+.observed-path {color:var(--accent-text);font-weight:600}
+.trace-guide small {overflow-wrap:anywhere}
+
+.remote .rpc-review .btn {display:flex;width:100%;min-height:44px;text-align:left;white-space:normal;overflow-wrap:anywhere}
+.remote .rpc-review .btn span {flex:1;min-width:0}
+.remote .rpc-review code {overflow-wrap:anywhere}
+
+.request-advice > div {background:var(--active);border-radius:var(--button-radius);padding:10px;margin-bottom:8px;overflow-wrap:anywhere}
+.request-advice > div > strong {display:block;margin-bottom:6px;color:var(--ink);font-weight:550}

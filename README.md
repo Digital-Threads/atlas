@@ -5,7 +5,7 @@ Atlas is a local architecture intelligence engine for NestJS projects, developed
 typed graph of the application, highlights architectural risks, and provides a
 browser viewer and MCP tools for exploring the result.
 
-[Product guide](https://github.com/Digital-Threads/atlas/blob/v0.5.1/docs/PRODUCT.en.md) · [Как работает Atlas · руководство на русском с примерами и снимками экрана](https://github.com/Digital-Threads/atlas/blob/v0.5.1/docs/PRODUCT.md)
+[Product guide](docs/PRODUCT.en.md) · [Как работает Atlas · руководство на русском с примерами и снимками экрана](docs/PRODUCT.md)
 
 ## Try it in a NestJS project
 
@@ -18,7 +18,7 @@ npx --yes @dthreads/atlas@latest open
 
 Start in **Overview**. Choose **Explore a module**, **Follow a request** or **Inspect a table** when available. Click a search example from your code, or paste a path such as `PATCH /api/users/42`. Select a step to inspect its source line. Open **Change impact** to find callers and tests. The viewer follows your browser language (Russian for `ru`, English otherwise). Switch with **EN** or **RU** in the header. The choice is saved locally when browser storage is available. Use `?lang=en` or `?lang=ru` before the URL fragment to override it. Generated reports include source excerpts, so keep the `.atlas/` directory private.
 
-![Atlas overview with entry points from a sample NestJS project](https://raw.githubusercontent.com/Digital-Threads/atlas/v0.5.1/docs/guide/overview-en.png)
+![Atlas request path with source evidence](https://raw.githubusercontent.com/Digital-Threads/atlas/75b62338f38dcd406c7d88ce6cbebcbf49f9e4e6/docs/roadmap/screenshots/request-1280.png)
 
 ## What Atlas can show
 
@@ -71,7 +71,7 @@ npx @dthreads/atlas@latest --help
 For local development from this repository:
 
 ```bash
-git clone --branch v0.5.1 https://github.com/Digital-Threads/atlas.git
+git clone --branch v0.5.2 https://github.com/Digital-Threads/atlas.git
 cd atlas
 npm install
 npm run build:cli
@@ -137,6 +137,8 @@ Discovery stops at a package or repository boundary, so nested packages in a
 monorepo stay together. Loose source folders alongside repositories are also
 listed. Hidden directories, dependencies, ignored paths, generated output and
 symlinks are skipped during discovery. Use `--single` for one combined tree.
+The project map shows the relative directory for nested checkouts. Search
+by directory or project ID to distinguish two copies with the same name.
 An explicit `--workspace` keeps its declared members and bindings. Use it to
 describe service destinations and message channels. A matching topic name
 alone cannot establish message delivery.
@@ -293,6 +295,85 @@ requires an explicit choice. The MCP tool returns `candidates` in that case.
 Retry with the candidate's ID as `query`, or pass its `appId` with the original
 address. Controllers without a known application remain searchable. Their
 paths are marked partial when other applications have been identified.
+
+Atlas also checks nested .gitignore files while scanning a project. Rules
+are relative to their directory. Parent exclusions stay in force, so an
+ignored output directory cannot reintroduce itself through a child rule.
+
+#### From screen to data
+
+In a workspace with React components and supported client calls, open
+**Overview → From screen to data**. Search by a component, visible label,
+enum member or operation. Pick a component, then filter its requests.
+Each result shows one shortest path through the client code to a call site.
+Choose a possible server handler to inspect conditions, data access and
+outbound calls. Use **Back to UI component** to return to the same filter.
+
+Open **Client requests** to start with a URL, operation, client factory or
+project. Each row represents one call site. Filter by client package and
+possible server project. The project counts use the strongest matches per
+call site. Ties across projects and alternative transports can put a site
+in **Multiple projects**. Request cards retain less specific matches.
+You can also filter by match quality, GraphQL adapter or missing handler. A literal segment can outrank a
+wildcard. A relative server prefix in an OpenAPI definition can support a
+path match. Expand **Less specific matches** to see the other candidates.
+
+An HTTP call can go through an Apollo adapter. For supported React providers
+and OpenAPI fetch factories, Atlas follows a static method and path mapping
+to the adapter, an optional helper and a local GraphQL document. **Via GraphQL
+adapter** includes calls with a matching GraphQL handler even when a direct
+HTTP handler also exists. Check feature flags and client configuration to see
+which transport is active. The server view links back to call sites and the
+nearest React components on each branch.
+
+**Where the request is defined** lists local OpenAPI 3 path entries, supported
+TypeScript `paths` interfaces and root fields in GraphQL schemas. Atlas
+does not fetch external references. A schema can exist without a corresponding
+handler in the scan. Verify the client base URL, API version and server
+registration before relying on a match.
+
+Atlas follows JSX, TSX, local imports, named re-exports, simple TypeScript path
+aliases, relative HTTP requests and GraphQL documents. It can follow a local
+wrapper that renders its component argument. If a generated hook normalizes
+an acronym, Atlas uses a unique local document to recover the exact GraphQL
+field name. Dynamic imports, custom transports, code generation, client
+configuration and callbacks can leave gaps or produce extra matches.
+
+In the request summary, **SDK clients and message contracts** shows named
+package clients and supported message publishers and subscribers. An exact
+import and symbol match can lead to a possible receiver in another project.
+Check the listed package requirements against lockfiles and broker configuration.
+These matches do not create delivery edges. SDK calls may perform local work.
+
+In a table’s impact view, open **Check access by entry point** and select a field to
+distinguish values, filters and projections. Counts refer to distinct entry
+points per group and can overlap. Use **Location in code** to see which
+entry points reach a particular ORM call. **No explicit fields** keeps paths with
+unknown keys available. For Sequelize, **Input from a variable** shows a local
+object with a single identifiable assignment. **Result properties** shows
+properties read from an awaited row, including destructured fields. Neither
+group establishes that a property corresponds to a physical column.
+
+On a read or write step, **Migrations that add rows** opens files with a
+forward INSERT into that table in the same project. Select a migration to
+see the named columns and any recognized ON CONFLICT DO NOTHING clause.
+The migration log tells you whether a database actually ran it.
+
+In the request summary, **Conditions, permissions and statuses** links to
+branches and likely access or status checks by identifier. Select **Conditional
+actions** to see which branches enclose a call and which earlier checks can
+stop execution. Select a condition or call to jump to the source. **All discovered
+reads and writes** shows example paths and explicit ORM keys where available.
+A property can map to a different column. Runtime roles, a successful commit
+and message delivery require separate evidence. **Change impact** also shows
+possible client callers of the selected server entries. Atlas compares each
+call against the full snapshot. If another route matches more closely,
+**Weaker matches** names it. Equally good candidates stay visible together.
+
+For a NestJS useClass provider, Atlas traces nested dependencies in its
+declaring module. A conditional controller registration remains marked on
+the receiving step across a service boundary. Check the module and startup
+configuration before assuming the handler is active.
 
 #### Direct connections
 
@@ -465,7 +546,7 @@ output local because it includes source paths, client names and operations.
 
 ### `atlas workspace check`
 
-Preview the repositories in a [version 1 workspace file](https://github.com/Digital-Threads/atlas/blob/v0.5.1/docs/roadmap/WORKSPACE.md#пример-состава).
+Preview the repositories in a [version 1 workspace file](docs/roadmap/WORKSPACE.md#пример-состава).
 
 ```bash
 atlas workspace check --workspace ./atlas.workspace.yaml
@@ -500,7 +581,7 @@ reverse dependencies. Bookmarks and recent objects stay in the browser.
 The output lives beside the manifest under `.atlas/workspaces/<id>`. A custom
 `--output` is relative to the manifest. Use either `--workspace` or `--path`.
 Atlas scopes member IDs as `project::local-id`. Use explicit bindings for
-HTTP hosts, GraphQL endpoints and unary gRPC clients. The [workspace guide](https://github.com/Digital-Threads/atlas/blob/v0.5.1/docs/roadmap/WORKSPACE.md#что-распознаётся-сейчас)
+HTTP hosts, GraphQL endpoints and unary gRPC clients. The [workspace guide](docs/roadmap/WORKSPACE.md#что-распознаётся-сейчас)
 covers GraphQL operations, ts-rest contracts, Kafka and NATS subscriptions,
 Bull jobs and outbox writers. Select an outbox link to follow each configured
 consumer group. A write to a store does not confirm delivery.
@@ -527,6 +608,90 @@ local fetch wrapper and the receiver. **Back to connection** returns to that exa
 call. For supported Payload collections, Atlas shows the shared REST entry,
 registration and schema separately. They do not establish a controller call.
 
+When a client appends a suffix to an already complete configured route,
+**Overview → Path mismatch** opens the call site and the route that matches
+the base path alone. Compare the two lines and check any gateway rewrites.
+Atlas never connects the mismatched call to that handler.
+
+For a library shared by several applications, a project owner can mark
+one literal HTTP domain as external across the project. Put the rule in
+the workspace manifest for the selected environment.
+
+```yaml
+bindings:
+  - environment: local
+    from: "gateway/*"
+    client: notifications.example.org
+    protocol: http
+    external: notifications.example.org
+```
+
+Use this only if all applications in the project treat that host as
+external. An application-specific binding for the same client and
+environment conflicts with this rule. Internal targets, configured keys
+and other protocols require exact applications. A dynamic URL can still
+have an unknown path after the domain is classified.
+
+### Review suggested links without writing YAML
+
+After scanning a directory of projects, open **Overview → Review suggested
+rules**. Atlas groups calls to the same client. Open a call to check the
+sender, the configured path and any extra path appended by the client.
+An external domain can belong to your own system. A deployment file can
+describe a different environment. Check both before confirming a rule.
+
+```bash
+atlas workspace setup
+atlas scan --all
+atlas open
+```
+
+Enter the numbers of the rules you checked, or press Enter to skip. For a
+non-interactive run, use `atlas workspace setup --accept 1,3` with numbers
+from the current report. Pass `--output` to setup if you scanned to a custom
+directory. Use the same project selection on your next scan.
+
+Atlas can suggest a destination when a literal URL in a supported deployment
+workflow contains a path with a unique matching route. It compares paths
+without reading live environment values. A literal domain in a client can
+also be proposed as external. Suggestions alone never create service links.
+
+To reuse a reviewed configuration including channels, run
+`atlas workspace setup --from ./atlas.workspace.yaml` once. The project IDs
+and directories must match discovery. Replacing existing rules this way
+requires `--replace`. Local rules live in `.atlas/links.json` under the scan
+root. Keep this file private. Discovery skips rules for projects outside your
+selection. Explicit `atlas scan --workspace ...` uses the specified manifest.
+
+### Following a request across projects
+
+When scanning a directory, select the API, client, server and contract
+projects together. Open **Overview** and pick the relevant directory if
+your workspace includes multiple copies of the same application.
+
+- Open an HTTP request to check possible React callers. Atlas recognizes
+  imported ts-rest clients and shows the operation and contract source.
+  When a development link points to a selected checkout, compare its
+  version with the requested package version before relying on the path.
+- In **Map → Service links**, filter for automatic matches. For a NestJS
+  unary gRPC call, discovery checks the client token, installed contract,
+  owning application, server package and a unique local handler. The server
+  may use a generated decorator or an explicit `@GrpcMethod`. The detail
+  panel links the evidence to source. This is a static path. Verify the
+  actual server address in your environment. Explicit workspace bindings
+  take precedence.
+- An independently registered grpc-js handler factory can be inspected
+  when both packages declare the operation. Open it separately and compare
+  versions. Atlas does not infer a delivery edge from an operation name.
+- For Go, inspect literal method-qualified `net/http` registrations and
+  supported router groups. Hosting, outer prefixes, dynamic routes and
+  middleware may require manual verification.
+- Expand **Code review suggestions** in a request summary. Each suggestion
+  points to the relevant steps. Verify branch conditions and observed calls
+  before changing queries, timeouts or message delivery.
+
+### Message channels
+
 For channels, a subscriber can specify its own `transport`, `environment`,
 `cluster` or `prefix`. If present these must match the publishing channel.
 Each group counts once regardless of its replica count. For a Kafka topic
@@ -535,20 +700,39 @@ the environment key and `prefix` to the prefix for this environment.
 Use the suffix for `topic`. Both declarations must trace to the same key
 and suffix. An identical topic label alone cannot link services.
 
+When a gRPC service name is unresolved, the request view can still offer
+a link to inspect a possible handler in the same project. The hint requires
+matching named imports from the same module, a matching service token and
+RPC method. It supports generated controller decorators and explicit Nest
+`@GrpcMethod` registrations. Review links never add a call to the graph.
+
 If a gRPC client imports a generated service name from a file excluded by
 the project's root `.gitignore`, opt in per workspace member. For example,
 add `grpcDeclarations: [src/gen/catalog.ts]` to the project that imports
-`CATALOG_SERVICE_NAME`. This reads only literal exported `*_SERVICE_NAME`
-constants for gRPC resolution. It does not index the generated file, include
-its body in the report or scan adjacent files. List exact project-relative
-paths. CLI exclusions, dependency folders and symlinks remain excluded.
-[See the workspace example](https://github.com/Digital-Threads/atlas/blob/v0.5.1/docs/roadmap/WORKSPACE.md#сгенерированные-имена-grpc-сервисов).
+`CATALOG_SERVICE_NAME`. For generated ESM in a locally installed dependency,
+use an explicit package export such as
+`grpcDeclarations: ["package:@example/rpc/catalog"]`. The subpath must resolve
+to one local `.mjs` file through the package's exports. Atlas reads literal
+service names and supported unary `@GrpcMethod` registration loops. It never
+runs the module or includes its body in the report. Adjacent files, symlinks
+and CLI exclusions stay out of scope. In a workspace manifest, bind the client explicitly
+to its target and contract. A matching method does not establish
+runtime delivery or wire compatibility.
+[See the workspace example](docs/roadmap/WORKSPACE.md#сгенерированные-имена-grpc-сервисов).
 
 For a versioned RPC, inspect the lockfile, installed package and checked-out
 source separately. Atlas can compare operations with local scalar proto3
 request and response messages. It leaves more complex changes unverified.
 For declared dependencies Atlas may inspect matching relative source files
 in a package under the consumer's `node_modules` (no symlinks, up to 1 MiB per file).
+For root dependencies Atlas also reads text `bun.lock` versions 0 and 1.
+If the package manager is unspecified and npm and Bun disagree, Atlas only
+sets aside a stale npm entry when the npm root request is outdated and
+the exact declared version, Bun resolution and installed package all agree.
+In supported `@TsRestHandler` routes, Atlas follows the inline implementation
+returned by `tsRestHandler` for the same contract. Conditions and nested
+callbacks retain their branch markers.
+
 Only load repositories and generated output that you are allowed to share.
 Viewer files include source excerpts even when they are loaded on demand.
 
@@ -582,15 +766,29 @@ several candidates. Restart the stdio session to read a newly written snapshot.
 ### Inspect change impact
 
 ```bash
-atlas impact --id table:User --format markdown
+atlas impact --id table:User --all-entries --format markdown
 atlas impact --workspace ./atlas.workspace.yaml --id 'catalog::method:PageController.list' --project gateway
 ```
 
-Use an exact ID from the inspector. The default output is JSON. Options
+Use an exact ID from the inspector. The default output is JSON.
+With `--all-entries`, Atlas follows the known graph without a depth or path
+sample limit and keeps one example per reachable entry and impact type.
+This is the default view for modules and tables in **Change impact**.
+Choose a server project or search for one entry to narrow the callers,
+paths, related checks and Markdown export. Expand **Possible calls from the UI**
+to compare client code with matching operations. A match does not prove which
+transport a running app uses.
+
+For tables, compare reads and writes with possible producers of messages
+and jobs. Counts can overlap. **Tables that reference a record** shows
+declared foreign keys. Identifying the consumers of one stored record
+requires its key and the actual data.
+
+Without `--all-entries`, the CLI options
 `--depth` (1–32, default 12) and `--limit` (1–1000, default 200) bound traversal.
 `--project` filters consumers and preserves intermediate cross-project steps.
-MCP clients call `atlas_get_impact` with the same `id`, `project`, `depth` and
-`limit` fields. The result groups paths by project and access, identifies
+MCP clients call `atlas_get_impact` with `id`, `project`, `depth`, `limit` and
+`allEntries` fields. The result groups paths by project and access, identifies
 entry points, and records incomplete coverage, cycles and truncation.
 In **API & events**, choose a gRPC contract and select a response field. The same
 field is discoverable through the global search. For example, in the
@@ -743,6 +941,88 @@ atlas merge-runtime
 atlas serve
 ```
 
+### Trace a NestJS HTTP test
+
+Scan the same checkout before running your test. Install the matching Atlas
+build as a development dependency of the test project. A global CLI alone
+cannot provide the import. Open a request in the viewer to see a snippet
+with the controller and the first services to check.
+
+```ts
+import { attachNestRuntime } from "@dthreads/atlas"
+
+// After creating the Nest application, before app.init() or app.listen()
+const trace = await attachNestRuntime(app, {
+  output: ".atlas",
+  project: "orders", // workspace project ID, omit for a single project
+  context: "test",
+  instances: [app.get(CheckoutController), app.get(StockService)],
+})
+try {
+  await app.init()
+  await request(app.getHttpServer()).post("/checkout").send(exampleOrder)
+} finally {
+  await app.close()
+  await trace.close()
+}
+```
+
+Run `atlas merge-runtime -o .atlas` from the scan root and reopen the report.
+Select **Overview → Requests from the test run**. If a handler ran twice
+and a service once, check which branch skipped the service. Counts alone
+cannot tell you why it was skipped.
+
+The adapter observes the selected singletons in this Nest Express test app.
+Include every intermediate service you want to follow. It requires a unique
+HTTP method, registered path and handler in the scan. It skips ambiguous
+calls and records no request bodies, headers or method arguments. Logs
+append to `runtime.jsonl` in the report directory. For a separate run,
+set `traceFile` to a fresh path and pass that file to `merge-runtime --input`.
+Use a separate output directory to keep test observations out of a shared report.
+
+### Did one request reach this step?
+
+An aggregate count for a call does not identify the request that reached it.
+To correlate a local test, start a trace at the entry and create a child
+only when the corresponding method actually runs. Pass the returned span
+through your test instrumentation. Use the exact IDs from the same graph.
+
+```ts
+const snapshot = graph.workspace?.revision ?? graph.project.createdAt
+const request = tracer.startTrace(snapshot, {
+  from: "route:POST:/checkout",
+  to: "method:CheckoutController.submit",
+  type: "handles",
+  workspaceRevision: graph.workspace?.revision,
+})
+
+// Inside the save method, when this branch runs
+const save = request.child({ type: "calls", to: "method:CheckoutController.save" })
+
+// Inside receipt, called by save
+save.child({ type: "calls", to: "method:CheckoutController.receipt" })
+await tracer.flush()
+```
+
+The example uses single-project IDs. For a workspace use the qualified IDs
+and the workspace revision. Supply the edge label when parallel edges have
+the same endpoints. Avoid recording the same entry with the interceptor
+and the explicit trace. See the [executable example](tests/fixtures/traced-project.mjs).
+
+For an existing collector, send one JSONL record per observed transition.
+In addition to the usual edge fields, provide `span: { snapshot, traceId, id, parentId? }`.
+Use an opaque trace ID per request and a unique span ID per call in that trace.
+Only the root omits the parent ID. The importer checks the revision and
+rejects duplicate span IDs. It keeps counts per connected path in the
+report. Missing parents, ambiguous call sites and unrelated requests do
+not establish a path. An observed method entry cannot prove a successful
+response or a database commit.
+
+Use `atlas merge-runtime -o <report-directory> -i <trace.jsonl>` and reopen
+that same report. Import a complete batch because the next import replaces
+the previous batch. Expand the execution section in the request summary
+and select a step to see its source.
+
 Runtime tracing is opt-in and local. Do not commit `runtime.jsonl` when architecture
 names are confidential.
 
@@ -802,7 +1082,7 @@ scan each manifest into a separate output and open the corresponding overview.
 Compare the installed contract version with the source version at the RPC step.
 Each overview reflects a single scanned environment.
 
-The [design prototype](https://github.com/Digital-Threads/atlas/blob/v0.5.1/docs/design/atlas-viewer-prototype.html) is a historical
+The [design prototype](docs/design/atlas-viewer-prototype.html) is a historical
 reference. Generated views use the scanned data and the compiled React viewer.
 
 ## MCP integration
@@ -894,7 +1174,7 @@ files, 100 controllers, 300 services, and 1,000 routes; it also checks warm-scan
 reuse, indexed graph and path queries, viewport culling, and bounded animation.
 
 The detailed MVP requirements and their automated evidence are listed in
-[`docs/PRD-COMPLIANCE.md`](https://github.com/Digital-Threads/atlas/blob/v0.5.1/docs/PRD-COMPLIANCE.md).
+[`docs/PRD-COMPLIANCE.md`](docs/PRD-COMPLIANCE.md).
 
 ## Privacy and security
 

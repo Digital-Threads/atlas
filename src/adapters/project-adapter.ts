@@ -186,6 +186,23 @@ function parseSqlFile(file: ScannedFile, script: Script, clickHouseProject: bool
   }
 }
 
+// Parentheses may contain commas, quoted text or another type. Only
+// constraints after the complete type describe the outer column.
+function columnType(value: string) {
+  const base=value.match(/^(?:double\s+precision\b|(?:character|bit)\s+varying\b|[^\s,(;]+)/i)?.[0];
+  if (!base) return;
+  let end=base.length;
+  const open=value.slice(end).match(/^\s*\(/);
+  if (open) {
+    const close=matchingParen(value,end+open[0].length-1);
+    if (close<0) return;
+    end=close+1;
+  }
+  if (/^time(?:stamp)?$/i.test(base)) end+=value.slice(end).match(/^\s+with(?:out)?\s+time\s+zone\b/i)?.[0].length ?? 0;
+  end+=value.slice(end).match(/^(?:\s*\[\])+/)?.[0].length ?? 0;
+  return {type:value.slice(0,end),rest:value.slice(end)};
+}
+
 function parseCreateTable(statement: string, file: ScannedFile, databaseId: string, migrationId: string | null, clickhouse: boolean, addNode: AddNode, addEdge: AddEdge) {
   const match = statement.match(/^CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([^\s(]+)\s*(?:ON\s+CLUSTER\s+\S+\s*)?\(/i);
   if (!match) return;
@@ -205,14 +222,16 @@ function parseCreateTable(statement: string, file: ScannedFile, databaseId: stri
     const trimmed = definition.trim();
     const constraint = parseTableConstraint(trimmed, qualified, tableId, databaseId, clickhouse, file.path, addNode, addEdge);
     if (constraint) continue;
-    const column = trimmed.match(/^([`"\w.]+)\s+([^\s,]+(?:\s*\([^)]*\))?)([\s\S]*)$/);
+    const column = trimmed.match(/^([`"\w.]+)\s+([\s\S]+)$/);
     if (!column) continue;
     const name = sqlName(column[1]);
     if (isDynamicSqlName(name)) continue;
-    const rest = column[3];
+    const definitionType=columnType(column[2]);
+    if (!definitionType) continue;
+    const {type,rest}=definitionType;
     const columnId = `column:${qualified}.${name}`;
     addNode({ id: columnId, type: "column", label: `${qualified}.${name}`, name, file: file.path, framework: clickhouse ? "clickhouse" : "sql", source: "config", confidence: 1, metadata: {
-      type: column[2], nullable: !/\bNOT\s+NULL\b/i.test(rest), primaryKey: /\bPRIMARY\s+KEY\b/i.test(rest), unique: /\bUNIQUE\b/i.test(rest),
+      type, nullable: !/\bNOT\s+NULL\b/i.test(rest), primaryKey: /\bPRIMARY\s+KEY\b/i.test(rest), unique: /\bUNIQUE\b/i.test(rest),
       ...(rest.match(/\bDEFAULT\s+([^,]+)/i)?.[1] ? { default: rest.match(/\bDEFAULT\s+([^,]+)/i)![1].trim() } : {}),
     } });
     addEdge(tableId, columnId, "has_column");
@@ -267,11 +286,13 @@ function parseAlterTable(statement: string, file: ScannedFile, databaseId: strin
   addSchemaAndTable(databaseId, schema, table, tableId, file.path, clickhouse, addNode, addEdge);
   if (migrationId) addEdge(migrationId, tableId, "alters");
   const foreignKey = match[2].match(/(?:ADD\s+)?(?:CONSTRAINT\s+([`"\w.-]+)\s+)?FOREIGN\s+KEY\s*\(([^)]*)\)\s+REFERENCES\s+([^\s(]+)\s*\(([^)]*)\)/i);
-  const addColumn = foreignKey || /^ADD\s+(?:CONSTRAINT|INDEX|PRIMARY|UNIQUE|CHECK)\b/i.test(match[2]) ? null : match[2].match(/^ADD\s+(?:COLUMN\s+)?(?:IF\s+NOT\s+EXISTS\s+)?([`"\w.]+)\s+([^\s,]+)/i);
+  const addColumn = foreignKey || /^ADD\s+(?:CONSTRAINT|INDEX|PRIMARY|UNIQUE|CHECK)\b/i.test(match[2]) ? null : match[2].match(/^ADD\s+(?:COLUMN\s+)?(?:IF\s+NOT\s+EXISTS\s+)?([`"\w.]+)\s+([\s\S]+)/i);
   if (addColumn) {
+    const definitionType=columnType(addColumn[2]);
+    if (!definitionType) return;
     const name = sqlName(addColumn[1]);
     const columnId = `column:${qualified}.${name}`;
-    addNode({ id: columnId, type: "column", label: `${qualified}.${name}`, name, file: file.path, framework: clickhouse ? "clickhouse" : "sql", source: "config", confidence: 0.9, metadata: { type: addColumn[2], addedByMigration: migrationId } });
+    addNode({ id: columnId, type: "column", label: `${qualified}.${name}`, name, file: file.path, framework: clickhouse ? "clickhouse" : "sql", source: "config", confidence: 0.9, metadata: { type: definitionType.type, addedByMigration: migrationId } });
     addEdge(tableId, columnId, "has_column");
     if (migrationId) addEdge(migrationId, columnId, "creates");
   }

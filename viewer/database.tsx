@@ -116,8 +116,17 @@ function defaultTable(list:TableInfo[]) {
     list.find(t=>t.links.some(l=>l.kind==="fk")) ?? list.find(t=>t.columns.length) ?? list[0];
 }
 
+// The catalog is immutable for a snapshot. Returning from a method or the
+// map can reuse its tables without retaining the previous report.
+const tableIndexes=new WeakMap<Props["catalog"],ReturnType<typeof indexDatabase>>();
 export function Database({page,catalog,move,visit,index,choose}:Props) {
-  const tables=useMemo(()=>indexDatabase(catalog),[catalog]);
+  const tables=useMemo(()=>{
+    const existing=tableIndexes.get(catalog);
+    if (existing) return existing;
+    const next=indexDatabase(catalog);
+    tableIndexes.set(catalog,next);
+    return next;
+  },[catalog]);
   const all=useMemo(()=>Array.from(tables.values()),[tables]);
   const list=useMemo(()=>all.filter(t=>!page.project || t.item.project===page.project),[all,page.project]);
   const table=page.root?tables.get(page.root):defaultTable(list);

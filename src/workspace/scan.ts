@@ -1,8 +1,9 @@
+import {directLocks, type WorkspaceLocks} from "./locks.js";
 import { checkoutCommit, verifyMember } from "./revision.js";
 import { exclusions } from "../scanner/exclusions.js";
 import { createHash } from "node:crypto";
 import { ATLAS_VERSION } from "../version.js";
-import { readFile, stat, writeFile } from "node:fs/promises";
+import { stat, writeFile } from "node:fs/promises";
 import { basename, dirname, relative, resolve } from "node:path";
 import { GraphBuilder } from "../core/graph.js";
 import type { ArchitectureRisk, GrpcConstant, ScanMetadata, ScanOptions, ScanResult, WorkspaceSnapshot } from "../core/types.js";
@@ -12,6 +13,8 @@ import { previousSnapshot, workspaceCache } from "./cache.js";
 import { directoryId, type Candidate } from "./discover.js";
 import { checkMembers, checkWorkspace, type WorkspaceCheck } from "./check.js";
 import { resolveChannels } from "./channels.js";
+import { proposeLinks } from "./proposals.js";
+import { selectedRules } from "./local-rules.js";
 import { resolveLinks } from "./links.js";
 import { readClientSchemas } from "./installed.js";
 import { linkPackages } from "./contracts.js";
@@ -32,16 +35,20 @@ export interface SelectionOptions extends Omit<ScanOptions, "projectPath"> {
   directory:string;
   projects:Candidate[];
   discovered:number;
+  discovery?:WorkspaceSnapshot["discovery"];
 }
 type Options=WorkspaceOptions | SelectionOptions;
 
 async function checkSelection(options:Options) {
   if ("workspace" in options) return checkWorkspace(options.workspace,options.ignore);
   const root=resolve(options.directory);
+  const rules=await selectedRules(root,options.projects);
   const check=await checkMembers(root,{
-    version:1,id:directoryId(basename(root)),environment:"local",
-    projects:options.projects.map(({id,path})=>({id,path})),
+    version:1,id:directoryId(basename(root)),environment:rules?.environment ?? "local",
+    bindings:rules?.bindings, channels:rules?.channels,
+    projects:options.projects.map(({id,path})=>({id,path,grpcDeclarations:rules?.declarations.get(id)})),
   },options.ignore);
+  if (rules) check.localRules={bindings:check.bindings.length,channels:check.channels.length,skipped:rules.skipped};
   if(check.projects.some((p,i)=>p.root!==resolve(root,options.projects[i].path) ||
     !relative(root,p.root) || relative(root,p.root).startsWith(".."))) {
     throw new Error("A selected directory moved outside the scan root or became a symlink. Repeat atlas scan.");
@@ -101,8 +108,10 @@ async function compose(options:Options,scan:(opts:ScanOptions & {grpcConstants?:
   const risks: ArchitectureRisk[] = [];
   const stacks = new Map<string, ScanMetadata["detectedStacks"][number]>();
   const checks: (()=>Promise<void>)[] = [];
-  const locks = new Map<string, Record<string, { version?: string }>>();
+  const locks:WorkspaceLocks = new Map();
   const workspace: WorkspaceSnapshot = {
+    localRules:check.localRules,
+    discovery:"directory" in options ? options.discovery : undefined,
     discovered:"discovered" in options ? options.discovered : undefined,
     id: check.id!, environment: check.environment!, revision: "", projects: [], links: [], packages: [],
     issues: check.issues.map(i => i.code + " " + i.detail),
@@ -110,7 +119,8 @@ async function compose(options:Options,scan:(opts:ScanOptions & {grpcConstants?:
   let filesIgnored = 0, filesScanned = 0, cacheHit = true;
   for (const project of check.projects) {
     const { id, available, version, role, applications } = project;
-    const entry = { id, available, version, role, applications };
+    const directory="directory" in options ? options.projects.find(p=>p.id===id)?.path : undefined;
+    const entry = { id, available, version, role, applications, directory:directory!==id ? directory : undefined };
     if (!available) {
       workspace.projects.push({ ...entry, files: 0, routes: 0 });
       continue;
@@ -127,15 +137,13 @@ async function compose(options:Options,scan:(opts:ScanOptions & {grpcConstants?:
     filesScanned += metadata.filesScanned;
     filesIgnored += metadata.filesIgnored;
     cacheHit &&= !!metadata.cacheHit;
-    checks.push(()=>verifyMember(project.root,memberOutput,metadata.inputFingerprint,commit,options.ignore,discoveryRoot,project.grpcConstants));
+    checks.push(()=>verifyMember(id,project.root,memberOutput,metadata.inputFingerprint,commit,options.ignore,discoveryRoot,project.grpcConstants));
     workspace.projects.push({ ...entry, commit, revision: metadata.inputFingerprint, files: metadata.filesScanned,
       routes: graph.stats.byNodeType.route ?? 0 });
     for (const stack of metadata.detectedStacks) stacks.set(stack.name, { ...stack, evidence: [] });
-    if (graph.nodes.some(n => n.id === "file:package-lock.json")) {
-      try {
-        const pkg = JSON.parse(await readFile(resolve(project.root, "package-lock.json"), "utf8"));
-        if (pkg.packages) locks.set(id, pkg.packages);
-      } catch { workspace.issues.push("invalid-lock " + id); }
+    const files=new Set(graph.nodes.flatMap(n=>n.type==="file" && n.file?[n.file]:[]));
+    if(files.has("package-lock.json") || files.has("bun.lock")){
+      locks.set(id,await directLocks(project.root,files,file=>workspace.issues.push("invalid-lock "+id+"/"+file)));
     }
     for (const n of graph.nodes) {
       const meta = qualifyMetadata(n.metadata, id);
@@ -164,7 +172,10 @@ async function compose(options:Options,scan:(opts:ScanOptions & {grpcConstants?:
   }
   const excluded = exclusions(options.ignore);
   await linkPackages(builder, check, locks, workspace, excluded);
-  const schemas=await readClientSchemas(builder,check,excluded);
+  const providers=new Set([...builder.nodes.values()].flatMap(n=>n.type==="rpc_contract"?[n.metadata?.projectId]:[]));
+  const discover=discoveryRoot ? workspace.packages.filter(row=>providers.has(row.provider) &&
+    row.packageVersion && row.status!=="conflict" && row.status!=="unknown") : [];
+  const schemas=await readClientSchemas(builder,check,excluded,discover);
   const previous=options.incremental===false ? undefined : await previousSnapshot(outputPath,root,workspace.id);
   const cache=workspaceCache(workspace,check,schemas,analysisVersion,previous);
   workspace.revision=cache.revision;
@@ -194,8 +205,12 @@ async function compose(options:Options,scan:(opts:ScanOptions & {grpcConstants?:
     }
     return {graph,metadata:reused,risks,outputPath};
   }
-  workspace.links = resolveLinks(builder, check, locks, workspace.packages, schemas, cache);
+  workspace.links = resolveLinks(builder, check, locks, workspace.packages, schemas, cache,!!discoveryRoot);
   workspace.links.push(...resolveChannels(builder,check,workspace.issues,cache));
+  if (discoveryRoot && workspace.links.some(l=>l.review)) {
+    const proposals=await proposeLinks(builder,check,workspace.links);
+    if (proposals.length) workspace.proposals=proposals;
+  }
   const graph = builder.toGraph({ name: workspace.id, root, detectedStacks: [...stacks.keys()], createdAt: new Date().toISOString() });
   graph.workspace = workspace;
   Object.assign(metadata,cache.metadata(),{version:graph.version,scanFinishedAt:graph.project.createdAt,durationMs:Date.now()-started});

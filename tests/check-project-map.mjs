@@ -51,6 +51,16 @@ export class ReportResolver {
       await page.locator(".dashboard-start button").filter({hasText:"Карта проектов"}).click();
       await board.locator(".project-tile").first().waitFor();
       assert.equal(await board.locator(".project-tile").count(),projects.length);
+      await board.getByRole("button",{name:/Разобрать вызовы/}).click();
+      const calls=page.locator(".call-list");
+      await calls.getByRole("heading",{name:/Все проекты/}).waitFor();
+      const count=graph.workspace.links.length;
+      assert.equal(await calls.getByRole("status").innerText(),"Найдено · "+count+" из "+count);
+      await calls.getByRole("searchbox").fill("not-an-operation");
+      await calls.getByText("Сбросить фильтры").click();
+      await calls.locator(".lib-row").first().click();
+      await page.goBack();
+      await calls.getByRole("button",{name:"Карта проектов"}).click();
       await board.locator(".topic-name").filter({hasText:"page.created"}).waitFor();
       await board.locator(".topic-end button").first().click();
       await page.locator(".lib-detail").waitFor();

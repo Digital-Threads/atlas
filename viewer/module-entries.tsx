@@ -2,7 +2,8 @@ import { ModuleEffects } from "./module-effects";
 import { requestEntry, type RequestIndex } from "../src/core/request-flow";
 import { useMemo, useRef } from "react";
 import type { CatalogIndex, Item } from "../src/core/impact";
-import { msg } from "./i18n";
+import { scheduleSummary } from "../src/core/infrastructure";
+import { msg,locale } from "./i18n";
 import { Icon } from "./icon";
 import type { Move, Page } from "./catalog";
 import { declaredModule, kinds } from "./labels";
@@ -85,6 +86,14 @@ export function moduleMatch(catalog:CatalogIndex,item:Item,query:string) {
   return match && text.split("\n").some(label=>match(label)) ? text+"\n"+query : text;
 }
 
+export function moduleOverview(catalog:CatalogIndex,item:Item) {
+  if(!declaredModule(item))return;
+  const {sections}=moduleData(catalog,item);
+  if(!sections.length)return;
+  const apps=new Set(sections.flatMap(s=>s.rows.map(r=>r.item.app).filter(app=>app && app!=="?")));
+  return [...apps,...sections.map(s=>groups[s.kind]+" × "+s.rows.length)].join(" · ");
+}
+
 export function moduleHint(catalog:CatalogIndex,item:Item,query?:string) {
   if (!query || !declaredModule(item) || item.label.toLowerCase().includes(query.toLowerCase())) return;
   const match=address(query);
@@ -95,7 +104,7 @@ export function moduleHint(catalog:CatalogIndex,item:Item,query?:string) {
 
 export function ModuleList({items,page,move,catalog,visit,pins,projects}:{
   items:Item[]; page:Page; move:Move; catalog:CatalogIndex; visit:(item:Item,line?:number)=>void;
-  pins:string[]; projects?:{id:string}[];
+  pins:string[]; projects?:{id:string;directory?:string}[];
 }) {
   const input=useRef<HTMLInputElement>(null);
   const query=page.query?.trim();
@@ -127,7 +136,7 @@ export function ModuleList({items,page,move,catalog,visit,pins,projects}:{
         {projects && <Select label={msg("Проект")} value={page.project ?? ""}
           onChange={e=>move({...base,project:e.target.value})}>
           <option value="">{msg("Все проекты")}</option>
-          {projects.map(p=><option key={p.id} value={p.id}>{p.id}</option>)}
+          {projects.map(p=><option key={p.id} value={p.id}>{p.directory??p.id}</option>)}
         </Select>}
       </div>
       <div className="catalog-types" role="group" aria-label={msg("Входы в модуль")}>
@@ -176,11 +185,18 @@ export function ModuleEntries({index,catalog,module,open,visit,page,move}:{
   const incoming=catalog.incoming.get(module.id) ?? [];
   const links=(title:string,items:Item[])=>items.length>0 && <section className="module-members">
     <h3>{title} · {items.length}</h3>
-    {items.map(item=><Button key={item.id} className="lib-row" onClick={()=>visit(item)}>
+    {items.map(item=><div key={item.id}><Button className="lib-row" onClick={()=>visit(item)}>
       <Icon name={item.type==="module"?"box":"call"}/>
       <span>{item.label}<small>{kinds[item.type]}{item.type==="module" && !declaredModule(item) ?
         " · "+msg("Только ссылка на модуль") : item.file && " · "+item.file}</small></span><Icon name="right"/>
-    </Button>)}
+    </Button>
+    {items===providers && (catalog.outgoing.get(item.id) ?? []).map(edge=>{
+      const target=edge.providerStrategy && catalog.nodes.get(edge.to);
+      return target && <Button key={edge.id} className="lib-row provider-binding" onClick={()=>visit(target)}>
+        <Icon name="right"/><span><small>{msg("Реализация")} · {edge.providerStrategy}</small>
+          {target.label}<small>{target.file}{target.line && " · L"+target.line}</small></span><Icon name="file"/>
+      </Button>;
+    })}</div>)}
   </section>;
   const members=(type:string)=>outgoing.flatMap(e=>e.type===type ? catalog.nodes.get(e.to) ?? [] : []);
   const parts=members("contains"),providers=members("provides"),possible=outgoing.flatMap(e=>
@@ -248,6 +264,7 @@ export function ModuleEntries({index,catalog,module,open,visit,page,move}:{
             <Button className="lib-row" onClick={()=>requestEntry(index,item.id) ? open(item.id,method.id) : visit(item)}>
               <span><strong>{item.label}</strong>
                 <small>{method.label}</small>
+                {kind==="jobs" && item.ops && <small>{[scheduleSummary(item.ops,locale),item.ops.expression,item.ops.timeZone].filter(Boolean).join(" · ")}</small>}
                 {item.app && item.app!=="?" && <small>{msg("Приложение")} · {item.app}</small>}
                 {conditional && <small className="entry-condition">{msg("Подключается по условию")}</small>}
               </span>

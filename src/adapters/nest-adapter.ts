@@ -1,3 +1,8 @@
+import { sourcePreview } from "./source-preview.js";
+import { integrationReader } from "./integration-sites.js";
+import { dataFields } from "./data-fields.js";
+import { codeRules } from "./rules.js";
+import { sequelizeEffect } from "./sequelize-effects.js";
 import {decoratorUses} from "./nest-decorators.js";
 import { transactionScopes } from "./transactions.js";
 import { middlewareRegistrations, type Registration } from "./nest-middleware.js";
@@ -8,10 +13,10 @@ import { factoryClass, nestSymbols, referencedClasses, type NestSymbols } from "
 import { testLinks } from "./test-links.js";
 import { addSchedules, scheduleValue } from "./schedules.js";
 import { controlFlow } from "./control-flow.js";
-import { graphqlOperations, httpOperations, staticValue, strings } from "./nest-operations.js";
+import { graphqlOperations, httpOperations, staticValue, strings, tsRestBody } from "./nest-operations.js";
 import { graphqlBody } from "./graphql-client.js";
-import { httpRequest } from "./http-client.js";
-import { grpcCalls, grpcService, responseReads, type ServiceNames } from "./remote-calls.js";
+import { httpBoundary, httpRequest } from "./http-client.js";
+import { controllerHints, generatedHandlers, grpcCalls, grpcMethodHint, grpcService, responseReads, type ServiceNames } from "./remote-calls.js";
 import { discoverApplications, isTestSource, moduleScopes, type NestApplication } from "./nest-applications.js";
 import { basename, relative, resolve } from "node:path";
 import {
@@ -68,6 +73,7 @@ interface ClassInfo {
 
 interface ClassRegistry {
   lookup:NestSymbols;
+  helpers: ReturnType<typeof helperIndex>;
   serviceNames: ServiceNames;
   byDeclaration: Map<ClassDeclaration, ClassInfo>;
   byName: Map<string, ClassInfo[]>;
@@ -85,6 +91,8 @@ interface ClassRegistry {
 interface ProviderBinding {
   startLine:number;
   providedClass?:ClassDeclaration;
+  tokenValue?:Node;
+  forwarded?:Map<string,ClassDeclaration>;
   token: string;
   implementation?: string;
   strategy: "useClass" | "useExisting" | "useFactory" | "useValue";
@@ -132,7 +140,7 @@ export class NestAdapter implements ArchitectureAdapter {
     const sourceFiles = project.getSourceFiles();
     const serviceNames:ServiceNames=new Map();
     for (const constant of context.grpcConstants ?? []) {
-      const path=resolve(context.projectRoot,constant.file);
+      const path=constant.specifier ? "package:"+constant.specifier : resolve(context.projectRoot,constant.file);
       const names=serviceNames.get(path) ?? [];
       names.push(constant);
       serviceNames.set(path,names);
@@ -169,7 +177,7 @@ export class NestAdapter implements ArchitectureAdapter {
       serviceNames,
       byDeclaration: new Map(),
       byName: new Map(),
-      fileNames, lookup,
+      fileNames, lookup, helpers:helperIndex(fileNames),
       sourceFiles: new Map(sourceFiles.map((sourceFile) => [relativePath(context.projectRoot, sourceFile.getFilePath()), sourceFile])),
       drizzleTables: new Map(),
       providerBindings: new Map(),
@@ -229,11 +237,25 @@ export class NestAdapter implements ArchitectureAdapter {
         parseModule(target,classes,addNode,addEdge,issues,value);
       } else if(method) issues.push({field:"module",reason:"dynamic",name,line:method.getStartLineNumber(),file:target.file});
     }
+    const bootstrapRoots=new Map<string,string[]>();
     const applications = discoverApplications(classes.sourceFiles, (name, file) => {
       const root = resolveClass(name, classes, file);
       return root?.type === "module" ? root.id : undefined;
-    },(id,call)=>classes.globalHooks.set(id,bootstrapHooks(call,classes.fileNames)));
-    classes.scopes = moduleScopes(applications, edges);
+    },(id,call)=>{
+      classes.globalHooks.set(id,bootstrapHooks(call,classes.fileNames));
+      bootstrapRoots.set(id,bootstrapImports(call.getArguments()[0],classes));
+    });
+    const implementations: [string,string][] = [];
+    for (const group of classes.providerBindings.values()) {
+      for (const b of group) {
+        if (b.strategy!=="useClass" || !b.implementation || group.some(other=>other!==b && other.moduleId===b.moduleId)) continue;
+        const source = classes.sourceFiles.get(b.file);
+        const declaration = source && classes.lookup(source,b.implementation)?.declaration;
+        const target = declaration && classes.byDeclaration.get(declaration);
+        if (target) implementations.push([b.moduleId,target.id]);
+      }
+    }
+    classes.scopes = moduleScopes(applications, edges, bootstrapRoots, implementations);
     for (const [token,kind] of globalTokens) {
       for (const binding of classes.providerBindings.get(token) ?? []) {
         for (const app of classes.scopes.applications.get(binding.moduleId) ?? []) {
@@ -246,10 +268,10 @@ export class NestAdapter implements ArchitectureAdapter {
       const file = relativePath(context.projectRoot, sourceFile.getFilePath());
       parseImports(sourceFile, context.projectRoot, classes.sourceFiles, addNode, addEdge);
       if (isTestSource(file)) {
-        parseTest(sourceFile, file, classes, addNode, addEdge);
+        parseTest(sourceFile, file, classes, addNode, addEdge, warnings);
         continue;
       }
-      parseFunctions(sourceFile, file, addNode, addEdge);
+      parseFunctions(sourceFile, file, classes.helpers, addNode, addEdge);
       parseBootstrapGlobals(sourceFile, file, classes, addNode, addEdge);
       for (const declaration of sourceFile.getClasses()) {
         const info = classes.byDeclaration.get(declaration);
@@ -279,7 +301,10 @@ function classifyClass(declaration: ClassDeclaration, file: string,files:ClassRe
   if (decorators.has("Resolver")) return "provider";
   if (decorators.has("Entity")) return "entity";
   if (decorators.has("Table")) return "entity";
-  if (/use-?case$/i.test(name) || normalizedFile.includes("/use-cases/")) return "use_case";
+  if (/use-?case$/i.test(name) || normalizedFile.includes("/use-cases/") ||
+      (/(?:^|\/)application\//.test(normalizedFile) && !name.endsWith("Service") &&
+       !declaration.isAbstract() && declaration.getMethod("execute")?.getBody())) return "use_case";
+  if (decorators.has("Injectable") && name.endsWith("Service")) return "service";
   const infrastructureFile = normalizedFile.includes("/infra/") || normalizedFile.includes("/infrastructure/") || normalizedFile.includes("/adapters/");
   if (/(?:Adapter|ClientAdapter)$/i.test(name)
     || (infrastructureFile && decorators.has("Injectable"))) return "adapter";
@@ -292,7 +317,7 @@ function classifyClass(declaration: ClassDeclaration, file: string,files:ClassRe
   if (name.endsWith("Interceptor") || file.includes(".interceptor.")) return "interceptor";
   if (name.endsWith("Middleware") || file.includes(".middleware.")) return "middleware";
   if (decorators.has("Injectable")) {
-    if (name.endsWith("Service") || file.includes(".service.")) return "service";
+    if (file.includes(".service.")) return "service";
     if (name.endsWith("Repository") || file.includes(".repository.")) return "repository";
     return "provider";
   }
@@ -387,23 +412,39 @@ function parseClass(
     addEdge(info.id, target.id, "injects", { via: "constructor", parameter, token: injectionToken, repositoryEntity: info.repositoryEntities.get(parameter), evidence: nodeEvidence(info.declaration, info.file, "nestjs.constructor-injection") });
   }
 
+  const integrations=integrationReader(info.declaration);
+  const generated=generatedHandlers(info.declaration,classes.serviceNames);
+  const hints=info.type==="controller" ? controllerHints(info.declaration) : [];
   for (const method of info.declaration.getMethods()) {
     const methodId = classMethodId(info, method.getName());
     const member = methodNode(info, method);
+    const sites=integrations(method);
+    if(sites)member.metadata={...member.metadata,integrations:sites};
     const grpc = decoratorUses(method,classes.fileNames).find(d=>d.name==="GrpcMethod");
+    const registered=!grpc ? generated?.(method.getName()) : undefined;
     const args = grpc?.args;
-    const service = grpc && !args?.length ? {service:info.name,declaration:undefined} : grpcService(args?.[0],classes.fileNames,classes.serviceNames);
-    const operations = args && (args.length<2 ? [method.getName().replace(/^./,c=>c.toUpperCase())] : strings(args[1], classes.fileNames));
+    const service = registered ? registered.binding : grpc && !args?.length ? {service:info.name,declaration:undefined} : grpcService(args?.[0],classes.fileNames,classes.serviceNames);
+    const operations = (args || registered) && (!args || args.length<2 ? [method.getName().replace(/^./,c=>c.toUpperCase())] : strings(args[1], classes.fileNames));
+    if(info.type==="controller" && !registered && method.getBody() && !method.isStatic() &&
+        !method.hasModifier(SyntaxKind.PrivateKeyword) && !method.hasModifier(SyntaxKind.ProtectedKeyword)){
+      const explicit=grpc && operations?.length===1 ?
+        grpcMethodHint(grpc.decorator.getCallExpression()?.getExpression(),args?.[0],operations[0]) : undefined;
+      const grpcImports=grpc ? (explicit ? [explicit] : []) : hints;
+      if(grpcImports.length)member.metadata={...member.metadata,grpcImports,
+        grpcListeners:classes.scopes.applications.get(info.id)?.flatMap(a=>
+          (a.grpcPackages??[]).map(pkg=>({pkg,file:a.file,app:a.bindingName??a.name,line:a.line}))) };
+    }
     const scopes = classes.scopes.applications.get(info.id);
     const apps = scopes?.map(a=>a.name);
     const bindingApps = scopes?.some(a=>a.bindingName) ? scopes.map(a=>a.bindingName ?? a.name) : undefined;
-    const background=grpc || (method.getName()==="process" && info.declaration.getDecorator("Processor")) ||
+    const background=grpc || registered || (method.getName()==="process" && info.declaration.getDecorator("Processor")) ||
       decoratorUses(method,classes.fileNames).some(d=>["Cron","Interval","Timeout","Process","OnEvent","EventPattern","MessagePattern","RabbitSubscribe","RabbitRPC"].includes(d.name));
     if (apps || background) addNode({ ...member, metadata: { ...member.metadata, apps, bindingApps,
       ...(background ? {handlerLifecycle:handlerLifecycle(method,info.file,[],classes.fileNames)} : {}),
       ...(service && operations?.length === 1 ? {
         serviceDeclaration:service.declaration,
-        grpc: { service: service.service, rpc: operations[0], line: grpc!.decorator.getStartLineNumber() }
+        grpcListeners:scopes?.flatMap(a=>a.grpcPackages?.map(pkg=>({pkg,file:a.file,app:a.bindingName??a.name,line:a.line})) ?? []),
+        grpc: { service: service.service, rpc: operations[0], line: (registered ?? grpc)!.decorator.getStartLineNumber() }
       } : {}) } });
     else addNode(member);
     addEdge(info.id, methodId, "has_method");
@@ -499,6 +540,36 @@ function moduleFields(object:Node,classes:ClassRegistry,report?:IssueReporter) {
   }
   expand(object);
   return fields;
+}
+
+// The same root module can expose different imports from forApi() and
+// forWorker(). Keep these additional roots local to the selected bootstrap.
+function bootstrapImports(entry:Node|undefined,classes:ClassRegistry) {
+  if(!Node.isCallExpression(entry))return [];
+  const method=entry.getExpression();
+  if(!Node.isPropertyAccessExpression(method) || !Node.isIdentifier(method.getExpression()))return [];
+  const cls=classes.lookup(entry.getSourceFile(),method.getExpression().getText())?.declaration;
+  const factory=cls?.getStaticMethod(method.getName());
+  const body=factory?.getBody();
+  if(!factory || factory.getParameters().length || !Node.isBlock(body) || body.getStatements().length!==1)return [];
+  const statement=body.getStatements()[0];
+  if(!Node.isReturnStatement(statement))return [];
+  const fields=moduleFields(statement.getExpression()??statement,classes);
+  const self=fields.get("module");
+  const ref=self && !self.uncertain ? moduleField(self.node) : undefined;
+  if(!Node.isIdentifier(ref) || classes.lookup(ref.getSourceFile(),ref.getText())?.declaration!==cls)return [];
+  const result:string[]=[];
+  for(const key of ["imports","controllers","providers"]) {
+    const field=fields.get(key);
+    if(!field || field.uncertain)continue;
+    for(const {element,conditional} of moduleElements(moduleField(field.node),classes)) {
+      if(conditional || !Node.isIdentifier(element))continue;
+      const decl=classes.lookup(element.getSourceFile(),element.getText())?.declaration;
+      const info=decl && classes.byDeclaration.get(decl);
+      if(info && (key!=="imports" || info.type==="module"))result.push(info.id);
+    }
+  }
+  return result;
 }
 
 function parseModule(info:ClassInfo, classes:ClassRegistry, addNode:NodeAdder, addEdge:EdgeAdder, issues:ModuleIssue[], dynamic?:Node) {
@@ -651,6 +722,32 @@ function parseModule(info:ClassInfo, classes:ClassRegistry, addNode:NodeAdder, a
   }
 }
 
+// A class returned by useFactory may have its own ID (for example a use
+// case). Only inherit a binding when we can follow that constructor argument
+// through the factory parameter to the matching entry in inject.
+function forwardedInputs(factory:Node|undefined,inject:Node|undefined,owner:ClassDeclaration,lookup:NestSymbols) {
+  if (!(Node.isArrowFunction(factory) || Node.isFunctionExpression(factory)) || !Node.isArrayLiteralExpression(inject)) return;
+  const body=factory.getBody();
+  const statement=Node.isBlock(body) && body.getStatements().length===1 ? body.getStatements()[0] : undefined;
+  const result=Node.isReturnStatement(statement) ? statement.getExpression() : body;
+  if (!Node.isNewExpression(result) || !Node.isIdentifier(result.getExpression()) ||
+      lookup(result.getSourceFile(),result.getExpression().getText())?.declaration!==owner) return;
+  const tokens=inject.getElements(), args=result.getArguments(), params=factory.getParameters();
+  if (tokens.some(Node.isSpreadElement) || args.some(Node.isSpreadElement)) return;
+  const names=owner.getConstructors().find(c=>c.getBody())?.getParameters();
+  const inputs=new Map<string,ClassDeclaration>();
+  args.forEach((arg,i)=>{
+    const name=names?.[i]?.getName();
+    if (!name || !Node.isIdentifier(arg)) return;
+    const index=params.findIndex(p=>p===arg.getSymbol()?.getDeclarations()[0]);
+    const token=tokens[index];
+    if (!Node.isIdentifier(token) || params[index].isRestParameter() || params[index].getInitializer()) return;
+    const declaration=lookup(token.getSourceFile(),token.getText())?.declaration;
+    if (declaration) inputs.set(name,declaration);
+  });
+  return inputs;
+}
+
 function collectProviderBindings(classes: ClassRegistry): Map<string, ProviderBinding[]> {
   const bindings = new Map<string, ProviderBinding[]>();
   for (const info of classes.byDeclaration.values()) {
@@ -684,7 +781,10 @@ function collectProviderBindings(classes: ClassRegistry): Map<string, ProviderBi
         ? injectInitializer.getElements().map((item) => expressionValue(item)).filter(Boolean)
         : [];
       const current = bindings.get(token) ?? [];
-      const binding={token,implementation,strategy,dependencies,providedClass,moduleId:info.id,
+      const forwarded=providedClass && implementation && strategy==="useFactory" && Node.isPropertyAssignment(factory)
+        ? forwardedInputs(factory.getInitializer(),injectInitializer,providedClass,classes.lookup) : undefined;
+      const tokenValue=Node.isIdentifier(name) && !providedClass ? staticValue(name,classes.fileNames) : undefined;
+      const binding={token,implementation,strategy,dependencies,providedClass,tokenValue,forwarded,moduleId:info.id,
         file:classes.fileNames.get(element.getSourceFile()) ?? info.file,startLine:provide.getStartLineNumber()};
       current.push(binding);
       if (providedClass) {
@@ -749,11 +849,13 @@ function parseMethodRelations(
   // Preserve repeated calls without changing the identity/count of graph relations.
   const sites = new Map<string, ReturnType<typeof callSite>[]>();
   const callbacks = new Map<Node, string>();
+  const requestBody=tsRestBody(method);
   function link(node: Node, to: string, type: GraphEdge["type"], metadata: Record<string, unknown>, inferred = false) {
     const callback = callbacks.size && node.getAncestors().find(parent => callbacks.has(parent));
     const origin = callback ? callbacks.get(callback)! : methodId;
     const key = [origin, type, to, metadata.relationshipKey].join("|");
-    const site = { ...callSite(node, method, info.file),
+    const site = { ...callSite(node, method, info.file, requestBody),
+      ...(typeof metadata.orm==="string" && Node.isCallExpression(node) ? {fields:dataFields(node,metadata.orm)} : {}),
       ...(metadata.client==="gRPC" && Node.isCallExpression(node) ? {responseReads:responseReads(node)} : {}) };
     if (site.stopped) return;
     if (callback) site.context = site.context.slice(0, site.context.indexOf("callback"));
@@ -794,6 +896,11 @@ function parseMethodRelations(
       addNode({ id, type: "external_api", label, name: label, framework: "grpc", source: "ast", confidence: 1 });
       const {declaration,...destination}=remote;
       link(call, id, "connects_to", { client: "gRPC", serviceDeclaration:declaration, destination: { ...destination, protocol: "grpc" } });
+      continue;
+    }
+    const helper=classes.helpers.resolve(call);
+    if (helper) {
+      link(call,helper,"calls",{via:"function"});
       continue;
     }
     if (expression.endsWith(".getService") && remotes.size) continue;
@@ -873,6 +980,51 @@ function parseMethodRelations(
         link(call,id,"connects_to",{client:expression,configuration,transportSite,transportMethod,destination:{...destination,graphql},
           relationshipKey:verb+" "+path+(graphql ? "#graphql:"+JSON.stringify(graphql) : "")+
             (configuration ? "#"+configuration.file+":"+configuration.startLine : "")});
+        continue;
+      }
+      const boundary=httpBoundary(call,expression,info);
+      if (boundary && !callSite(call,method,info.file).stopped) {
+        const id="external_api:http-site:"+methodId+"@"+call.getStart();
+        addNode({id,type:"external_api",label:"HTTP · "+boundary+" · L"+call.getStartLineNumber(),
+          source:"ast",file:info.file,sourceLocation:location(info.file,call),confidence:1,metadata:{httpBoundary:true}});
+        link(call,id,"connects_to",{client:"http-boundary",httpBoundary:true});
+        continue;
+      }
+    }
+    if (/\.(save|update|destroy|restore|increment|decrement|reload|query)$/.test(expression)) {
+      const table=(name:string|undefined,owner:ClassInfo)=>{
+        if (!name) return;
+        const decl=classes.lookup(owner.declaration.getSourceFile(),name)?.declaration;
+        const base=decl?.getExtends()?.getExpression();
+        if (!decl?.getDecorator("Table") || !base || base.getText()!=="Model") return;
+        const ref=base.getSymbol()?.getDeclarations();
+        if (ref?.length!==1 || !Node.isImportSpecifier(ref[0]) ||
+          !["sequelize","sequelize-typescript"].includes(ref[0].getImportDeclaration().getModuleSpecifierValue())) return;
+        if (decl.getMethod(call.getExpression().getLastChild()?.getText() ?? "")) return;
+        return tableForSequelizeModel(name,classes,owner.file);
+      };
+      const effect=sequelizeEffect(call,method,{
+        injected:field=>table(info.sequelizeModels.get(field),info),
+        parameter:name=>table(name,info),
+        returned:(field,operation)=>{
+          let owner=info;
+          if (field) {
+            const name=info.constructorTypes.get(field);
+            if (!name || info.ambiguousTypes?.has(field) || info.sequelizeModels.has(field)) return;
+            const resolved=classes.lookup(info.declaration.getSourceFile(),name)?.declaration;
+            const service=resolved && classes.byDeclaration.get(resolved);
+            if (!service) return;
+            owner=service;
+          }
+          const {target,gap}=implementation(owner,operation,classes);
+          const result=!gap && target.declaration.getMethod(operation)?.getReturnTypeNode()?.getText();
+          if (result) return table(result.match(/^Promise<([\w$]+)>$/)?.[1],target);
+        },
+      });
+      if (effect) {
+        const {model,read,operation}=effect;
+        addNode({id:model.id,type:"table",label:model.name,name:model.name,framework:"sequelize",source:"heuristic",confidence:0.95});
+        link(call,model.id,read?"reads":"writes",{operation,orm:"sequelize",relationshipKey:operation});
         continue;
       }
     }
@@ -975,9 +1127,9 @@ function parseMethodRelations(
   }
 }
 
-function callSite(node: Node, method: MethodDeclaration, file: string) {
+function callSite(node: Node, method: Node, file: string, implementation?:Node) {
   const context = [];
-  for (let parent = node.getParent(); parent && parent !== method; parent = parent.getParent()) {
+  for (let parent = node.getParent(); parent && parent !== method && parent!==implementation; parent = parent.getParent()) {
     if (Node.isArrowFunction(parent) || Node.isFunctionExpression(parent) || Node.isFunctionDeclaration(parent)) context.push("callback");
     if (Node.isCatchClause(parent)) context.push("catch");
     if (Node.isIfStatement(parent) || Node.isConditionalExpression(parent) || Node.isSwitchStatement(parent) ||
@@ -1332,11 +1484,15 @@ function parseImports(sourceFile: SourceFile, projectRoot: string, sources: Map<
   }
 }
 
-function parseTest(sourceFile: SourceFile, file: string, classes: ClassRegistry, addNode: NodeAdder, addEdge: EdgeAdder) {
+function parseTest(sourceFile: SourceFile, file: string, classes: ClassRegistry, addNode: NodeAdder, addEdge: EdgeAdder, warnings:string[]) {
   const id = `test:${file}`;
-  addNode({ id, type: "test", label: basename(file), name: basename(file), file, language: "typescript", source: "static_analysis", confidence: 1 });
+  const unresolved=new Set<number>();
+  const links=testLinks(sourceFile,classes.byDeclaration,classMethodId,line=>unresolved.add(line));
+  if (unresolved.size) warnings.push("TypeScript could not resolve test references in "+file+" at lines "+[...unresolved].join(", "));
+  addNode({ id, type: "test", label: basename(file), name: basename(file), file, language: "typescript",
+    source: "static_analysis", confidence: 1, metadata:unresolved.size?{unresolvedTestLines:[...unresolved]}:undefined });
   addEdge(`file:${file}`, id, "declares");
-  for (const [target,testSites] of testLinks(sourceFile,classes.byDeclaration,classMethodId)) {
+  for (const [target,testSites] of links) {
     addEdge(id,target,"tests",{testSites});
   }
 }
@@ -1438,6 +1594,7 @@ function methodNode(info: ClassInfo, method: MethodDeclaration): GraphNode {
       declarationOnly: method.getBody() ? undefined : true,
       parameters: method.getParameters().map((parameter) => ({ name: parameter.getName(), type: parameter.getTypeNode()?.getText() ?? "unknown" })),
       returnType: returnTypeText(method), returnDeclared:!!method.getReturnTypeNode(),
+      rules: codeRules(method),
       sourcePreview: sourcePreview(method),
     },
   };
@@ -1857,16 +2014,37 @@ function methodProvider(info:ClassInfo,typeName:string,property:string,classes:C
     if (!classes.providerBindings.has(token)) {
       return classes.lookup(source,typeName)?.declaration ? {blocked:{kind:"binding"}} : {};
     }
+    if ((classes.scopes.owners.get(info.id)?.size ?? 0)>1) return {blocked:{kind:"ambiguous"}};
     bindings=localBindings(info,token,classes).filter(b=>!b.providedClass);
+    // Two Symbol() calls with identical names still define different tokens.
+    const arg=explicit && info.declaration.getConstructors()[0]?.getParameter(property)?.getDecorator("Inject")?.getArguments()[0];
+    const value=arg ? staticValue(arg,classes.fileNames) : undefined;
+    const symbol=(node?:Node)=>Node.isCallExpression(node) && node.getExpression().getText()==="Symbol";
+    bindings=bindings.filter(b=>!(symbol(value) || symbol(b.tokenValue)) || value===b.tokenValue);
   } else {
     const declaration=classToken || classes.lookup(source,typeName)?.declaration;
     if (classToken && explicit!==typeName && !classes.classBindings.has(classToken)) return {blocked:{kind:"binding"}};
     if (!declaration) return {};
     const candidates=classes.classBindings.get(declaration);
     if (!candidates) return {};
-    const owners=classes.scopes.owners.get(info.id);
+    let owners=classes.scopes.owners.get(info.id);
+    const factories=classes.classBindings.get(info.declaration);
+    if (!owners?.size && factories?.length===1 && factories[0].forwarded?.get(property)===declaration) {
+      owners=new Set([factories[0].moduleId]);
+    }
     if (!owners?.size) return {};
     bindings=candidates.filter(b=>owners.has(b.moduleId));
+    // Nest resolves a local token first. Cross a direct module import only
+    // when it explicitly exports that same class declaration, not a namesake.
+    if (!bindings.length && owners.size===1) {
+      const owner=[...owners][0];
+      const id=classes.byDeclaration.get(declaration)?.id;
+      if (!id || classes.scopes.owners.get(id)?.has(owner))return {};
+      const suppliers=[...classes.scopes.imports.get(owner)??[]].filter(moduleId=>
+        classes.scopes.exports.get(moduleId)?.has(id));
+      if (suppliers.length>1)return {blocked:{kind:"ambiguous"}};
+      if (suppliers.length===1)bindings=candidates.filter(b=>b.moduleId===suppliers[0]);
+    }
     if (!bindings.length) return {};
     if (owners.size!==1) return {blocked:{kind:"ambiguous"}};
   }
@@ -2075,35 +2253,6 @@ function relativePath(root: string, file: string): string {
   return relative(resolve(root), resolve(file)).replaceAll("\\", "/");
 }
 
-function sourcePreview(node:Node): string {
-  let source = node.getText();
-  // Preserve line offsets for highlighting. Mask inline credentials and GraphQL variables
-  // in class previews as well as method previews, before truncating either one.
-  if (/variables|token|password|secret|authorization|api[_-]?key/i.test(source)) {
-    const start = node.getStart();
-    let last = 0;
-    const parts: string[] = [];
-    for (const property of node.getDescendantsOfKind(SyntaxKind.PropertyAssignment)) {
-      const key = property.getName().replace(/^['"]|['"]$/g,"");
-      const value = property.getInitializer();
-      if (!value || !/^(?:variables|(?:access|refresh|auth)?[_-]?token|password|secret|authorization|api[_-]?key)$/i.test(key)) continue;
-      const offset=value.getStart()-start;
-      if (offset<last) continue;
-      parts.push(source.slice(last,offset), "/* … */", value.getText().replace(/[^\n]/g,""));
-      last=value.getEnd()-start;
-    }
-    if (last) source=parts.join("")+source.slice(last);
-  }
-  // Keep line numbers stable when removing URL credentials and query values.
-  source=source.replace(/(https?:\/\/)[^/\s'"@]+@/gi,"$1…@")
-    .replace(/([?&](?:[\w.-]+)=)[^&\s'"\x60#\x24{}]+/g,"$1…");
-  return trimSource(source);
-}
-
-function trimSource(source: string): string {
-  return source.length > 4000 ? `${source.slice(0, 4000)}\n...` : source;
-}
-
 function dtoFields(declaration: ClassDeclaration) {
   return declaration.getProperties().map((property) => ({
     name: property.getName(),
@@ -2113,14 +2262,72 @@ function dtoFields(declaration: ClassDeclaration) {
   }));
 }
 
-function parseFunctions(sourceFile: SourceFile, file: string, addNode: NodeAdder, addEdge: EdgeAdder) {
-  for (const declaration of sourceFile.getFunctions()) {
-    const name = declaration.getName();
-    if (!name) continue;
-    const id = `function:${file}:${name}`;
-    addNode(functionNode(declaration, id, file));
-    addEdge(`file:${file}`, id, "declares");
-    if (isCustomDecorator(declaration.getText())) addDecoratorNode(name, file, declaration, addNode, addEdge);
+// Index only immutable top-level callables in scanned implementation files.
+// TypeScript resolves renames, barrel exports and shadowing. Never join on name.
+type Helper = FunctionDeclaration | import("ts-morph").ArrowFunction | import("ts-morph").FunctionExpression;
+function helperIndex(files:Map<SourceFile,string>) {
+  const ids=new Map<Node,string>();
+  const byFile=new Map<SourceFile,{id:string;name:string;body:Helper}[]>();
+  for (const [source,file] of files) {
+    if(isTestSource(file) || source.isDeclarationFile())continue;
+    const functions:{id:string;name:string;body:Helper}[]=[];
+    const register=(node:Node,name:string,body:Helper)=>{
+      const id="function:"+file+":"+name;
+      functions.push({id,name,body});
+      ids.set(node,id);
+    };
+    for(const fn of source.getFunctions()) {
+      const name=fn.getName();
+      if(name && fn.getBody())register(fn,name,fn);
+    }
+    for(const statement of source.getVariableStatements()) {
+      if(statement.getDeclarationKind()!=="const")continue;
+      for(const d of statement.getDeclarations()) {
+        const init=d.getInitializer();
+        if(Node.isIdentifier(d.getNameNode()) && (Node.isArrowFunction(init)||Node.isFunctionExpression(init)))
+          register(d,d.getName(),init);
+      }
+    }
+    if(functions.length)byFile.set(source,functions);
+  }
+  function resolve(call:CallExpression) {
+    const fn=call.getExpression();
+    if(Node.isPropertyAccessExpression(fn)) {
+      const receiver=fn.getExpression();
+      if(!Node.isIdentifier(receiver) || !receiver.getSymbol()?.getDeclarations().some(d=>Node.isNamespaceImport(d) && !d.getParent().isTypeOnly()))return;
+    } else if(!Node.isIdentifier(fn))return;
+    const symbol=fn.getSymbol();
+    if(!symbol)return;
+    const local=symbol.getDeclarations();
+    if(local.some(d=>(Node.isImportClause(d) && d.isTypeOnly()) ||
+      (Node.isImportSpecifier(d) && (d.isTypeOnly() || d.getImportDeclaration().isTypeOnly()))))return;
+    const target=symbol.getAliasedSymbol() ?? symbol;
+    const choices=target.getDeclarations().filter(d=>ids.has(d));
+    if(choices.length!==1)return;
+    const declaration=choices[0];
+    if(declaration.getSourceFile()!==call.getSourceFile() && Node.isIdentifier(fn) &&
+      !local.some(d=>Node.isImportSpecifier(d) || Node.isImportClause(d)))return;
+    return ids.get(declaration);
+  }
+  return {byFile,resolve};
+}
+
+function parseFunctions(sourceFile: SourceFile, file: string, helpers:ReturnType<typeof helperIndex>, addNode: NodeAdder, addEdge: EdgeAdder) {
+  for (const {id,name,body} of helpers.byFile.get(sourceFile) ?? []) {
+    addNode(functionNode(body,id,file,name));
+    addEdge("file:"+file,id,"declares");
+    if(Node.isFunctionDeclaration(body) && isCustomDecorator(body.getText()))addDecoratorNode(name,file,body,addNode,addEdge);
+    const sites=new Map<string,ReturnType<typeof callSite>[]>();
+    for(const call of body.getDescendantsOfKind(SyntaxKind.CallExpression)) {
+      const target=helpers.resolve(call);
+      if(!target)continue;
+      const site=callSite(call,body,file);
+      if(site.stopped)continue;
+      const list=sites.get(target) ?? [];
+      list.push(site);
+      sites.set(target,list);
+    }
+    for(const [target,callSites] of sites)addEdge(id,target,"calls",{via:"function",callSites});
   }
   for (const declaration of sourceFile.getVariableDeclarations()) {
     const name = declaration.getName();
@@ -2143,13 +2350,14 @@ function addDecoratorNode(name: string, file: string, declaration: Node, addNode
   addEdge(`file:${file}`, id, "declares");
 }
 
-function functionNode(declaration: FunctionDeclaration, id: string, file: string): GraphNode {
+function functionNode(declaration: Helper, id: string, file: string,name:string): GraphNode {
   return {
-    id, type: "function", label: declaration.getName() ?? "anonymous", name: declaration.getName(), file,
+    id, type: "function", label:name, name, file,
     language: "typescript", source: "ast", confidence: 1, sourceLocation: location(file, declaration),
     metadata: {
       parameters: declaration.getParameters().map((parameter) => ({ name: parameter.getName(), type: parameter.getTypeNode()?.getText() ?? "unknown" })),
-      returnType: returnTypeText(declaration),
+      returnType: Node.isFunctionDeclaration(declaration) ? returnTypeText(declaration) : declaration.getReturnTypeNode()?.getText(),
+      rules: codeRules(declaration),
       sourcePreview: sourcePreview(declaration),
     },
   };

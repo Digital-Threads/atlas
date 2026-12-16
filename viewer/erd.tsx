@@ -75,7 +75,7 @@ export function Erd({table,from,to,link,focus,fields,select,visit}:Props) {
             <b>{badge}</b><span>{c.name}</span><small>{c.type??"—"}</small></Button>;
         })}
         {!rows.length && <small className="db-no-fields">{msg("Поля не описаны")}</small>}
-        {!!hidden && <Button variant="link" className="nodrag db-more" style={{height:more}} onClick={()=>fields(t)}>{msg("Все поля ·")+" "}{t.columns.length}</Button>}
+        {!!hidden && <Button variant="link" className="nodrag db-more" style={{height:more}} title={qualified(t)} onClick={()=>fields(t)}>{msg("Все поля ·")+" "}{t.columns.length}<span>{t.name}</span></Button>}
       </div>},
     });
   }
