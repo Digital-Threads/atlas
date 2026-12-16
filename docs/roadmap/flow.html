@@ -1,0 +1,323 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Atlas · Исследование запроса</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:light;--ink:#162f2b;--muted:#536865;--green:#006751;--line:#ccd9d6;--paper:#fff;--mono:"IBM Plex Mono",Consolas,"Liberation Mono",monospace}
+body{margin:0;background:#f4f7f5;color:var(--ink);font:15px/1.45 "IBM Plex Sans",system-ui,sans-serif}
+button{color:inherit;font:inherit;font-weight:600;background:white;border:1px solid var(--line);border-radius:8px;cursor:pointer;min-height:44px;padding:8px 14px}
+button:disabled{opacity:.44;cursor:default}
+button:enabled:hover{border-color:var(--green);color:var(--green);background:#f3fbf7}
+button:focus-visible,[tabindex]:focus-visible{outline:3px solid #d55b10;outline-offset:3px}
+[hidden]{display:none!important}
+.wrap{width:min(1232px,94%);margin:auto}
+header{background:#103c34;color:white}
+header .wrap,.toolbar,.controls,footer,.sourceTop{display:flex;align-items:center;gap:12px;justify-content:space-between}
+header .wrap{height:58px}
+.brand{display:flex;align-items:center;gap:11px;font-size:20px;letter-spacing:-.6px;font-weight:700}
+.brand small{color:#cae1da;border-left:1px solid #467369;padding-left:12px;font:14px var(--mono);letter-spacing:0}
+header .sample{font-size:13px;color:#e0f3ec}
+.toolbar{margin:21px 0 17px;flex-wrap:wrap}
+h1,h2,p{margin:0}
+h1{font-size:clamp(22px,2.2vw,29px);letter-spacing:-.8px;line-height:1.25}
+.eyebrow{font-weight:600;font-size:13px;color:var(--muted);margin-bottom:4px}
+.primary,.tabs [aria-pressed=true]{background:var(--green);color:white;border-color:var(--green)}
+.primary:enabled:hover,.tabs [aria-pressed=true]:hover{background:#054e41;color:white}
+.tabs{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+main{display:grid;grid-template-columns:1.08fr 1fr;gap:16px;align-items:stretch}
+section,aside{min-width:0;border:1px solid var(--line);border-radius:15px;background:var(--paper);box-shadow:0 2px 4px #15352706;overflow:hidden}
+section{display:flex;flex-direction:column}
+.controls{padding:10px 16px;flex-wrap:wrap}
+.controls div{display:flex;gap:6px}
+.controls span{font-size:14px;color:var(--muted);font-variant-numeric:tabular-nums}
+.controls button{font-size:14px}
+#play{color:#005943;min-width:108px;background:#e8f7f0;border-color:#a7d3c6}
+.controls .short{display:none}
+#map{flex:1;display:flex;flex-direction:column;justify-content:center;position:relative;gap:10px;padding:18px clamp(16px,3vw,48px);background:radial-gradient(#d5dfdc 1px,transparent 1px) 0 0 / 15px 15px,#f5f8f6;border-top:1px solid var(--line)}
+.step{width:100%;position:relative;text-align:left;display:grid;grid-template-columns:32px 1fr auto;gap:12px;align-items:center;padding:10px 14px;min-height:56px;box-shadow:0 2px 3px #152d2606}
+.step+.step:before{content:"";position:absolute;top:-11px;left:29px;height:10px;border-left:2px solid #88a39d}
+.step.passed .num{background:#bde4d5;color:#004a38}
+.step+.passed:before,.step+[aria-current=step]:before{border-left:3px solid var(--green)}
+.step .num{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;font:600 13px var(--mono);background:#e6efeb;color:#28554e}
+.step .name{font:600 15px var(--mono);letter-spacing:-.4px;overflow-wrap:anywhere}
+.step .kind{font-size:12px;color:#485d5a;background:#edf1f0;padding:4px 8px;border-radius:5px;font-weight:600}
+.kind[data-tone=api]{color:#305285;background:#eaf2ff}
+.kind[data-tone=data]{color:#6c3782;background:#f3ebfb}
+.kind[data-tone=setting]{color:#825109;background:#fcf1d5}
+.step[aria-current=step]{background:#e8f7f0;box-shadow:0 0 0 1px var(--green);border-color:var(--green);color:#005b49}
+.step[aria-current=step] .num{background:var(--green);color:white}
+.step[aria-current=step]:after{content:"";position:absolute;left:-2px;width:4px;background:#e76a2f;top:15%;bottom:15%;border-radius:2px}
+aside{padding:22px;display:flex;flex-direction:column;gap:13px}
+#evidence{color:var(--green);font-size:13px;font-weight:650}
+h2{font-size:23px;line-height:1.25;letter-spacing:-.5px;overflow-wrap:anywhere;margin:6px 0}
+#copy,#note{overflow-wrap:anywhere}
+.source{border-radius:10px;overflow:hidden;background:#12332f;color:#e2f5ef}
+.sourceTop{font:13px var(--mono);padding:13px 15px;color:#d1e8df;background:#1d443d;flex-wrap:wrap;gap:4px}
+#code{padding:10px 0;display:block;font:13px/1.75 var(--mono)}
+.line{display:grid;grid-template-columns:34px 1fr;padding:1px 14px 1px 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.line i{font-style:normal;text-align:right;padding-right:10px;color:#a6c8bc;user-select:none}
+.line.active{background:#315a4d;box-shadow:inset 3px 0 #ff995c;color:#fff}
+.line.active i{color:#ffc19d}
+#note{border-left:3px solid #e58041;padding:4px 0 4px 12px;font-size:14px;color:#455955}
+#return{margin-top:auto;align-self:start}
+#jump{display:none}
+footer{color:var(--muted);font-size:13px;padding:16px 0 24px;flex-wrap:wrap}
+footer b{color:#355a51}
+@media (prefers-reduced-motion:no-preference){
+  .step{transition:background .18s,box-shadow .18s}
+  .line.active{animation:arrive .35s ease-out}
+  .step+[aria-current=step]:before{animation:trace .25s ease-out;transform-origin:top}
+  @keyframes trace{from{transform:scaleY(0)}}
+  @keyframes arrive{from{background:#796048}}
+}
+@media(max-width:1020px){
+  .step{grid-template-columns:30px 1fr;gap:2px 10px;padding:8px 11px}
+  .step .num{grid-row:span 2}
+  .step+.step:before{left:25px}
+  .step .kind{justify-self:start;padding:1px 5px}
+  .step .name{font-size:14px}
+  aside{padding:16px}
+}
+@media(max-width:800px){
+  main{grid-template-columns:1fr}
+  .wrap{max-width:610px;width:93%}
+  .toolbar{margin:16px 0 12px}
+  .toolbar button{font-size:14px;padding-inline:11px}
+  header .wrap{height:52px}
+  .brand{font-size:18px;gap:7px}
+  .brand small{font-size:12px;padding-left:8px}
+  header .sample{font-size:12px}
+  .controls{padding:9px 12px;gap:6px}
+  .controls button{font-size:13px;padding-inline:10px}
+  .controls .long{display:none}
+  .controls .short{display:inline;color:inherit;font-size:17px}
+  #prev,#next{width:44px}
+  #play{min-width:94px}
+  .controls span{font-size:13px}
+  #map{padding:12px;gap:8px}
+  .step+.step:before{top:-9px;height:8px}
+  .step .name{font-size:13px}
+  #jump{display:block}
+  #code{font-size:12px}
+  .sourceTop{font-size:12px}
+  .line{grid-template-columns:28px 1fr;padding-right:6px}
+  footer{gap:6px}
+}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+  <div class="brand"><svg width="25" height="25" viewBox="0 0 26 26" fill="none" aria-hidden="true"><path d="M4 21 13 4 22 21Z" stroke="#c7f3e0" stroke-width="2"/><circle cx="13" cy="4" r="4" fill="#ff995c"/><circle cx="4" cy="21" r="4" fill="#e2fff4"/><circle cx="22" cy="21" r="4" fill="#e2fff4"/></svg>Atlas <small>nest-app</small></div>
+  <span class="sample">Пример из PRD</span>
+</div></header>
+<div class="wrap">
+  <div class="toolbar">
+    <div><p class="eyebrow" id="context"></p><h1 id="title"></h1></div>
+    <div class="tabs">
+      <button class="primary" id="impact">Кто использует User? →</button>
+      <button id="writers" hidden>Запись</button>
+      <button id="readers" hidden>Чтение</button>
+      <button id="back" hidden>← К запросу</button>
+    </div>
+  </div>
+  <main>
+    <section aria-label="Путь по коду">
+      <div class="controls">
+        <span id="position"></span>
+        <div>
+          <button id="play" aria-label="Пройти путь с начала в условном темпе">▶ Пройти</button>
+          <button id="prev" aria-label="Предыдущий шаг"><span class="long">↑ Выше</span><span class="short">↑</span></button>
+          <button id="next" aria-label="Следующий шаг"><span class="long">Ниже ↓</span><span class="short">↓</span></button>
+        </div>
+      </div>
+      <div id="map" role="group" aria-label="Выберите шаг"></div>
+    </section>
+    <aside id="details" tabindex="-1" aria-label="Обоснование">
+      <div aria-live="polite" aria-atomic="true">
+        <p id="evidence"></p>
+        <h2 id="heading"></h2>
+        <p id="copy"></p>
+      </div>
+      <div class="source">
+        <div class="sourceTop"><span id="file"></span><span id="range"></span></div>
+        <code id="code"></code>
+      </div>
+      <p id="note"></p>
+      <button id="return">← К запросу</button>
+      <button id="jump">↑ К выбранному шагу</button>
+    </aside>
+  </main>
+  <footer><span><b>Статический анализ.</b> Выберите шаг, чтобы увидеть строку кода.</span><span>Два маршрута из тестового проекта · без запуска кода</span></footer>
+</div>
+<script>
+"use strict";
+const byId = id => document.getElementById(id);
+const source = {
+  post: ["users.controller.ts",14,[
+    "  @Post()","  @UsePipes(RequestValidationPipe)","  @UseInterceptors(AuditInterceptor)",
+    "  create(@Body() dto: CreateUserDto) {","    return this.usersService.create(dto);","  }"]],
+  create: ["users.service.ts",9,[
+    "  async create(dto: CreateUserDto) {",'    await fetch("https://api.example.com/audit");',
+    "    const key = process.env.EXAMPLE_API_KEY;","    return this.prisma.user.create({ data: dto, key });","  }"]],
+  stub: ["prisma.service.ts",5,["  user = {","    create: async () => ({ id: 1 }),","    findMany: async () => [],","  };"]],
+  read: ["users.service.ts",15,["  findAll() {","    return this.prisma.user.findMany();","  }"]],
+  remove: ["users.controller.ts",28,[
+    '  @Delete(":id") remove() { return this.removeUser(); }','  @All("search") search() { return this.usersService.findAll(); }',
+    "  @Head() head() { return this.usersService.findAll(); }","  @Options() options() { return this.usersService.findAll(); }",
+    "","  private removeUser() { return this.usersService.findAll(); }"]]
+};
+const inferred = "Предположение по ORM";
+const step = (name,kind,ref,line,heading,copy,note,tone="",basis="Видно в коде") =>
+  ({name,kind,ref,line,heading,copy,note,tone,basis});
+const post = step("POST /api/users","HTTP","post",14,"Точка входа",
+  "Декоратор @Post() связывает запрос с обработчиком create. Путь объединяет префикс api и путь контроллера users.",
+  "Здесь показан фрагмент контроллера. Префикс определяется при запуске приложения.");
+const handler = step("UsersController.create","Контроллер","post",18,"Передача данных в сервис",
+  "Контроллер передаёт DTO в usersService.create и возвращает результат.",
+  "Декораторы проверки и перехвата относятся к обработчику. Их собственное поведение здесь не раскрыто.");
+const service = step("UsersService.create","Сервис","create",9,"Три действия в одном методе",
+  "Сначала сервис обращается к внешней системе. Следующие строки читают настройку и вызывают ORM.",
+  "Выберите одно из действий. Подсветка покажет точное место в методе.");
+const api = step("api.example.com/audit","Внешний API","create",10,"Ожидание внешнего вызова",
+  "Метод ждёт завершения fetch. Если промис отклонён, до чтения настройки и вызова ORM выполнение не дойдёт.",
+  "Строка подтверждает наличие вызова. Отправка запроса и ответ сервера в этом примере не наблюдались.","api");
+const config = step("EXAMPLE_API_KEY","Настройка","create",11,"Чтение настройки",
+  "Значение из окружения попадает в переменную key. На следующей строке она передаётся в user.create.",
+  "По этому фрагменту нельзя установить значение настройки или её наличие в окружении.","setting");
+const write = step("prisma.user.create","Запись?","create",12,"Возможная запись в User",
+  "Операция create указывает на намерение записать данные. В примере PrismaService возвращает объект с id без обращения к базе.",
+  "Таблица Post связана с User в схеме. Вызовов, которые бы меняли Post, здесь не видно.","data",inferred);
+const model = read => step("User","Модель","stub",read?7:6,"Граница доказательства",
+  read?"Метод findMany в примере возвращает пустой массив.":"Метод create в примере возвращает объект с id, равным 1.",
+  "Это заглушка PrismaService. Реального доступа к базе она не подтверждает. Ниже показан путь от модели к инициатору.","data");
+const read = step("UsersService.findAll","Чтение?","read",16,"Возможное чтение User",
+  "Метод вызывает user.findMany. В примере заглушка возвращает пустой массив.",
+  "В этот метод ведёт в том числе маршрут DELETE. Судить об удалении по HTTP-методу здесь нельзя.","data",inferred);
+const helper = step("UsersController.removeUser","Метод","remove",33,"Промежуточный метод",
+  "Несмотря на название, removeUser вызывает findAll. Поэтому маршрут попал к читателям User.",
+  "Переход через локальный метод сохраняет связь с сервисом.");
+const del = step("DELETE /api/users/:id","HTTP","remove",28,"Удаление не подтверждено",
+  "Обработчик remove вызывает removeUser. На строке 33 цепочка продолжается к findAll.",
+  "В этой цепочке нет вызова удаления. Проверьте поведение сервиса до изменения контракта.");
+const paths = {
+  flow:[post,handler,service,api,config,write],
+  writers:[model(false),write,service,handler,post],
+  readers:[model(true),read,helper,del]
+};
+const compact = matchMedia("(max-width: 800px)");
+let mode = "flow", index = 3, saved = 3, timer = null, paused = false;
+function stop(canResume=false) {
+  clearInterval(timer);
+  timer = null;
+  paused = canResume;
+  byId("play").textContent = paused ? "▶ Дальше" : "▶ Пройти";
+  byId("play").setAttribute("aria-label", paused ? "Продолжить с текущего шага" : "Пройти путь с начала в условном темпе");
+}
+byId("play").onclick = () => {
+  if (timer) return stop(true);
+  if (!paused) choose(0);
+  byId("play").textContent = "Ⅱ Пауза";
+  byId("play").setAttribute("aria-label","Приостановить показ");
+  timer = setInterval(()=>{
+    choose(index+1,false,true);
+    if (index===paths[mode].length-1) stop();
+  },2400);
+};
+document.addEventListener("visibilitychange",()=>{ if (document.hidden && timer) stop(true); });
+function focusStep() {
+  const selected = byId("map").children[index];
+  selected.focus({preventScroll:true});
+  selected.scrollIntoView({block:"nearest"});
+}
+function choose(i, fromMap=false, playback=false) {
+  const list = paths[mode];
+  if (!list[i]) return;
+  if (!playback) stop();
+  index = i;
+  const item = list[i];
+  byId("position").textContent = "Шаг " + (i+1) + " из " + list.length;
+  byId("prev").disabled = i === 0;
+  byId("next").disabled = i === list.length-1;
+  Array.from(byId("map").children).forEach((button,j) => {
+    button.setAttribute("aria-current",j===i?"step":"false");
+    button.classList.toggle("passed",j<i);
+  });
+  byId("evidence").textContent = item.basis + " · строка " + item.line;
+  for (const key of ["heading","copy","note"]) byId(key).textContent = item[key];
+  const [file,start,lines] = source[item.ref];
+  byId("file").textContent = file;
+  byId("range").textContent = start + "–" + (start+lines.length-1);
+  byId("code").replaceChildren(...lines.map((text,j)=>{
+    const row = document.createElement("span");
+    row.className = start+j === item.line ? "line active" : "line";
+    const number = document.createElement("i");
+    number.textContent = start+j;
+    const value = document.createElement("span");
+    value.textContent = text;
+    row.append(number,value);
+    return row;
+  }));
+  if (fromMap && compact.matches) {
+    byId("details").focus({preventScroll:true});
+    byId("details").scrollIntoView({block:"start"});
+  }
+}
+function render(nextMode,i) {
+  mode = nextMode;
+  const forward = mode === "flow";
+  byId("title").textContent = forward ? "POST /api/users" : "Кто использует User?";
+  byId("context").textContent = forward ? "От входа к действиям сервиса" : "Impact · От модели к точке входа";
+  byId("impact").hidden = !forward;
+  for (const id of ["writers","readers","back"]) {
+    byId(id).hidden = forward;
+    if (id!=="back") byId(id).setAttribute("aria-pressed",String(mode===id));
+  }
+  byId("return").textContent = forward ? "Проверить влияние на User →" : "← К запросу";
+  byId("map").replaceChildren(...paths[mode].map((item,j)=>{
+    const button = document.createElement("button");
+    button.className = "step";
+    for(const [key,text] of [["num",j+1],["name",item.name],["kind",item.kind]]) {
+      const label = document.createElement("span");
+      label.className = key;
+      label.textContent = text;
+      if(key==="kind") label.dataset.tone = item.tone;
+      button.append(label);
+    }
+    button.onclick = () => choose(j,true);
+    button.onkeydown = event => {
+      if(!["ArrowUp","ArrowDown"].includes(event.key)) return;
+      event.preventDefault();
+      choose(j+(event.key==="ArrowDown"?1:-1));
+      focusStep();
+    };
+    return button;
+  }));
+  choose(i);
+}
+function toggleImpact() {
+  if (mode === "flow") {
+    saved = index;
+    render("writers",1);
+    byId("writers").focus();
+    window.scrollTo(0,0);
+  } else {
+    render("flow",saved);
+    focusStep();
+  }
+}
+byId("impact").onclick = byId("return").onclick = byId("back").onclick = toggleImpact;
+byId("jump").onclick = focusStep;
+for(const id of ["writers","readers"]) byId(id).onclick = () => render(id,1);
+byId("prev").onclick = () => choose(index-1,true);
+byId("next").onclick = () => choose(index+1,true);
+document.addEventListener("keydown",event=>{
+  if(event.key==="Escape" && timer) return stop(true);
+  if(event.key==="Escape" && mode!=="flow") toggleImpact();
+});
+render(mode,index);
+</script>
+</body>
+</html>

@@ -1,0 +1,48 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {scanWorkspace,buildCatalog,indexCatalog,getImpact,impactMarkdown} from "../dist/index.js";
+import {impactSystem} from "./fixtures/impact-system.mjs";
+import {expected} from "./fixtures/workspace.mjs";
+
+test("R36 · distinguish field reads, operation dependencies, unrelated symbols and incompatible revisions",async()=>{
+  const {workspace,save,schema,methods}=await impactSystem();
+  const run=async()=>{
+    const {graph}=await scanWorkspace({workspace});
+    const index=indexCatalog(buildCatalog(graph));
+    const field=graph.nodes.find(n=>n.type==="rpc_field" && n.label===expected.R36.field);
+    assert.ok(field);
+    const impact=options=>getImpact(index,field.id,options);
+    return {field,impact,index,graph};
+  };
+  const {field,impact,index,graph}=await run();
+  const result=impact();
+  const routes=r=>r.paths.filter(p=>p.source.type==="route");
+  const labels=(r,k)=>routes(r).filter(p=>p.kind===k).map(p=>p.source.label).sort();
+  assert.equal(field.sourceLocation.startLine,5);
+  assert.deepEqual(labels(result,"field"),["GET /cards/summary"]);
+  assert.deepEqual(labels(result,"operation"),["GET /cards/raw","GET /cards/slug","GET /pages"]);
+  assert.deepEqual([...new Set(routes(result).map(p=>p.source.project))],expected.R36.contractConsumers);
+  const read=routes(result).find(p=>p.kind==="field");
+  assert.deepEqual(read.contract.lines,[9]);
+  assert.equal(read.contract.packageVersion,"1.0.0");
+  assert.equal(read.contract.version,"2.0.0");
+  assert.equal(read.contract.comparison,"identical");
+  assert.deepEqual(read.path.slice(0,2),["gateway::route:GET:/cards/summary","gateway::method:CardsController.summary"]);
+  assert.ok(result.tests.some(t=>t.evidence.some(e=>e.basis==="call" && e.targetId===read.path[1])));
+  assert.equal(impact({project:"archive"}).paths.length,0);
+  assert.equal(impact({project:"archive"}).tests.length,0);
+  assert.ok(impact({depth:1}).warnings.includes("depth"));
+  assert.ok(impact({limit:1}).warnings.includes("limit"));
+  assert.match(impactMarkdown(result),/gateway\/src\/cards.ts.*L9/);
+  const slug=graph.nodes.find(n=>n.type==="rpc_field" && n.label==="Page.slug");
+  assert.deepEqual(labels(getImpact(index,slug.id),"field"),["GET /cards/slug"]);
+  await save("gateway/src/cards.ts",methods.replace("return page.title;","return page.slug;"));
+  const updated=await run();
+  assert.equal(updated.field.id,field.id);
+  assert.deepEqual(labels(updated.impact(),"field"),[]);
+  await save("contract/catalog.proto",schema.replace("string title","int32 title"));
+  const mismatch=await run();
+  assert.equal(mismatch.field.id,field.id);
+  assert.ok(mismatch.impact().warnings.includes("contract_uncertain"));
+  assert.ok(routes(mismatch.impact()).length && routes(mismatch.impact()).every(p=>p.kind==="potential" && p.inferred));
+});

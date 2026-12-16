@@ -1,0 +1,100 @@
+.ia-projection {font-size:13px;line-height:1.55;color:var(--body);margin-block:10px}
+.ia-projection .btn {min-height:44px;white-space:normal;overflow-wrap:anywhere;max-width:100%}
+.ia-scope {background:var(--canvas);padding:12px;border-radius:var(--card-radius);font-size:13px;margin:8px 0 14px;overflow-wrap:anywhere}
+.ia-scope strong {color:var(--ink);font-size:15px}
+.ia-scope p {margin:6px 0 10px}
+.ia-workspace {color:var(--muted);font-size:13px;margin:6px 0}
+.ia-workspace summary {padding:8px 0;cursor:pointer}
+.ia-lookup {margin:10px 0}
+.ia-verify {padding:10px 0;font-size:13px;overflow-wrap:anywhere}
+.ia {container-type:inline-size; margin-top:6px; color:var(--body)}
+.ia-filters {display:flex; flex-wrap:wrap; gap:10px}
+.ia-filters label {display:grid; gap:5px; color:var(--muted); font-size:12px; min-width:0; flex:1}
+.ia-filters .ia-depth {flex:1 0 150px}
+.ia-filters .ia-entry {flex:1 0 100%;max-width:100%}
+.ia-scope ul {display:flex;flex-wrap:wrap;gap:6px;list-style:none;margin:6px 0 10px;padding:0}
+.ia-scope li {min-width:0}
+.ia-scope li .btn {font-size:13px;white-space:normal;overflow-wrap:anywhere;padding:8px;min-height:44px;max-width:100%}
+.ia-scope li .btn[aria-pressed=true] {background:var(--active);color:var(--accent-text);border-color:var(--accent)}
+.ia-entry .search-box {width:100%;max-width:none;min-height:44px;box-shadow:none}
+.ia-entry .search-box:focus-within {box-shadow:0 0 0 3px var(--ring)}
+.ia-selected {display:flex;align-items:center;gap:8px;flex-wrap:wrap;border-radius:var(--button-radius);background:var(--active);padding:10px}
+.ia-selected>span {font-weight:600;font-size:14px;flex:1 1 160px;overflow-wrap:anywhere}
+.ia-selected .btn {min-height:44px}
+.ia-entry small {display:block;color:var(--muted);font-size:13px;margin-top:6px}
+.ia-scope small,.ia>small {display:block;color:var(--muted);font-size:12px;line-height:1.5}
+.ia-scope>.btn {padding:0;min-height:44px}
+.ia-links,.ia .client-callers {margin-block:6px 12px;border-bottom:1px solid var(--line);font-size:13px;overflow-wrap:anywhere}
+.ia-links summary,.ia .client-callers>summary {cursor:pointer;padding:10px 0;min-height:44px;color:var(--ink);font-weight:600}
+.ia .client-callers>summary small {color:var(--accent-text);font-size:13px}
+.ia-links .btn {min-height:44px;white-space:normal}
+.ia-filters>.select {flex:1 1 165px; align-self:end}
+.ia-filters .select {width:100%; font-variant-numeric:tabular-nums}
+.ia-counts,.ia-group-title,.ia-tabs {display:flex; align-items:center; justify-content:space-between; gap:5px; flex-wrap:wrap}
+.ia-counts {margin:7px 0; font-size:13px; font-variant-numeric:tabular-nums}
+.ia-counts b {color:var(--ink)}
+.ia-counts .btn {padding:0; gap:4px}
+.ia-note {display:flex; align-items:flex-start; gap:8px; padding:9px 10px; border-radius:var(--button-radius); background:var(--inference-bg); color:var(--inference); font-size:13px}
+.ia-note svg {margin-top:2px}
+.ia-tabs {border-bottom:1px solid var(--line); margin:6px 0 15px; gap:0}
+.ia-tabs .btn {flex:1; border-radius:0; min-height:44px; border-bottom:2px solid transparent}
+.ia .ia-tabs .btn[aria-pressed=true] {background:transparent; color:var(--accent-text); border-color:var(--accent)}
+.ia-group,.ia-test,.ia-fields {border:1px solid var(--line); background:var(--surface); border-radius:var(--card-radius); margin:12px 0}
+.ia-group-title {background:var(--canvas); padding:10px 12px; border-radius:var(--card-radius) var(--card-radius) 0 0; border-bottom:1px solid var(--line); color:var(--ink); font-weight:600}
+.ia-group-title span {display:flex; align-items:center; gap:6px; flex-wrap:wrap; min-width:0}
+.ia-group-title small {font-variant-numeric:tabular-nums; margin:0}
+.ia .ia-group p,.ia-fields p {padding:4px 12px; font-size:13px}
+.ia-group[data-kind=field] {border-color:var(--card-path)}
+.ia-group[data-kind=field] .ia-group-title {background:var(--active); color:var(--accent-text)}
+.ia-group[data-kind=field] .lib-type {background:var(--surface)}
+.ia-proof+.ia-proof {border-top:1px solid var(--line)}
+.ia-proof .lib-row,.ia-test .lib-row,.ia-fields .lib-row {color:var(--ink)}
+.ia .ia-proof .btn.lib-row {gap:9px; padding:11px 12px}
+.ia-proof small,.ia-test small {line-height:1.55}
+.ia-reason {border-left:2px solid var(--card-line); margin:0 12px 12px 19px; padding-left:12px}
+.ia-reason .btn {text-align:left; padding:0; justify-content:flex-start; max-width:100%}
+.ia-reason .ia-caution {color:var(--inference)}
+.ia-test {padding-bottom:6px}
+.ia-test .btn-link {justify-content:flex-start; padding:0 12px; text-align:left}
+.ia-test .btn-link span {font:12px var(--mono); min-width:3ch; color:var(--muted)}
+.ia-fields h3 {padding:10px 8px 0; margin-bottom:0}
+.ia .ia-empty {padding:12px 0}
+.ia h3 {margin:18px 0 6px}
+.lib-detail .ia-schema {font-size:13px; color:var(--muted)}
+@container (max-width:420px) {
+  .ia-filters:has(label+label)>.select {flex-basis:100%}
+}
+@container (max-width:310px) {
+  .ia-counts {gap:0}
+  .ia-group-title {display:grid}
+}
+
+.ia .ia-caution {color:var(--inference)}
+.ia-extra {border-top:1px solid var(--line)}
+.ia-extra summary {cursor:pointer; padding:12px; color:var(--accent-text); font-size:13px; font-weight:550}
+.ia-extra summary:hover {background:var(--active)}
+.ia-compare {display:flex; align-items:stretch; flex-wrap:wrap; flex-basis:100%; gap:6px}
+.ia-compare .btn {flex:1 1 auto; font-size:13px; gap:6px; padding:0 6px; color:var(--body); border:1px solid var(--line)}
+.ia-compare .btn[aria-pressed=true] {border-color:var(--card-path); color:var(--accent-text)}
+.ia-compare b {font-variant-numeric:tabular-nums}
+.ia-filters label:first-child:not(:only-child):not(.ia-depth) {flex:2 1 142px}
+.ia-filters label .select {min-width:0}
+@media (min-width:1080px) {
+  .lib-body .lib-detail:has(.ia) {width:57%}
+  .lib-body:has(.ia) .lib-caption .select {max-width:100%}
+}
+@media (max-width:760px) {
+  .lib-detail:has(.ia) .lib-caption {margin-bottom:9px}
+  .lib-detail:has(.ia) h2 {margin:4px 0}
+  .lib-detail:has(.ia) .ia-schema {margin:4px 0}
+  .ia-counts {margin:3px 0}
+  .ia-tabs {margin:3px 0 10px}
+}
+.ia-verify .search-box {width:100%;max-width:none;min-height:44px}
+.ia-field label {display:grid;gap:6px;color:var(--body);font-weight:600}
+.ia-field .select {width:100%;min-width:0;min-height:44px}
+.ia-field .btn {min-height:44px;white-space:normal}
+.ia-field p {line-height:1.55}
+.ia-sites {margin:12px 0;padding:12px;background:var(--active);border-radius:var(--card-radius)}
+.ia-sites label {grid-template-columns:minmax(0,1fr)}
+.ia .ia-sites p {margin:8px 0 0;color:var(--body)}

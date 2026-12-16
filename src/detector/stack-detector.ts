@@ -2,14 +2,20 @@ import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import type { DetectedStack, ScannedFile } from "../core/types.js";
 
+export const NEST_CONFIDENCE_THRESHOLD = 0.35;
+
 export async function detectStacks(projectRoot: string, files: ScannedFile[]): Promise<DetectedStack[]> {
   const evidence: string[] = [];
+  const stacks:DetectedStack[]=[];
+  if(files.some(file=>file.extension===".go" && !/(?:_test|\.pb)\.go$|(^|\/)(?:vendor|testdata)\//.test(file.path)))
+    stacks.push({name:"go",confidence:1,evidence:["found Go source files"]});
   let score = 0;
   const packageFile = files.find((file) => file.path === "package.json");
   if (packageFile) {
     try {
       const packageJson = JSON.parse(await readFile(resolve(projectRoot, "package.json"), "utf8"));
       const dependencies = { ...packageJson.dependencies, ...packageJson.devDependencies };
+      if(dependencies["@grpc/grpc-js"])stacks.push({name:"grpc-js",confidence:1,evidence:["package.json contains @grpc/grpc-js"]});
       for (const name of ["@nestjs/core", "@nestjs/common", "@nestjs/platform-express"]) {
         if (dependencies[name]) {
           evidence.push(`package.json contains ${name}`);
@@ -40,7 +46,7 @@ export async function detectStacks(projectRoot: string, files: ScannedFile[]): P
     evidence.push("found @Injectable decorator");
     score += 0.05;
   }
-  return score > 0
-    ? [{ name: "nestjs", confidence: Math.min(1, Number(score.toFixed(2))), evidence }]
-    : [];
+  if(score>0 && !(stacks.length && score<=0.05 && evidence[0]==="src/main.ts exists"))
+    stacks.unshift({ name: "nestjs", confidence: Math.min(1, Number(score.toFixed(2))), evidence });
+  return stacks;
 }

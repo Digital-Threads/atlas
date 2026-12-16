@@ -1,0 +1,95 @@
+/* Atlas Request Explorer. Set defaults here. In an exported folder edit
+   theme.local.css instead — it survives scans and loads after this file. */
+:root {
+  color-scheme: light;
+  --default-accent: #2356da;
+  --accent: var(--default-accent);
+  --default-chrome: #192237;
+  --chrome: var(--default-chrome);
+  --surface: #fff;
+  --canvas: #f6f8fc;
+  --ink: #182239;
+  --muted: #586982;
+  --body: #465671;
+  --line: #dce3ee;
+  --on-accent: #fff;
+  --on-chrome: #fff;
+  --inference: #975100;
+  --inference-bg: #fff6e4;
+  --inference-border: #ad7123;
+
+  --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
+  --mono: ui-monospace, monospace;
+  --button-radius: 8px;
+  --button-height: 36px;
+  --button-padding: 10px;
+  --button-weight: 550;
+  --card-radius: 12px;
+  --panel-radius: 10px;
+  --dialog-radius: 14px;
+  --badge-radius: 5px;
+
+  /* Shared interactive states, derived from the current palette. */
+  --active: color-mix(in srgb, var(--accent) 8%, var(--surface));
+  --accent-hover: color-mix(in srgb, var(--accent) 84%, black);
+  --accent-text: color-mix(in srgb, var(--accent) 76%, var(--ink));
+  --focus: color-mix(in srgb, var(--accent) 84%, var(--surface));
+  --ring: color-mix(in srgb, var(--accent) 11%, transparent);
+  --chrome-line: color-mix(in srgb, var(--chrome) 78%, var(--on-chrome));
+  --chrome-input: color-mix(in srgb, var(--chrome) 91%, var(--on-chrome));
+  --chrome-text: color-mix(in srgb, var(--on-chrome) 88%, var(--chrome));
+  --brand: color-mix(in srgb, var(--accent) 50%, var(--on-chrome));
+  --control-bg: #edf1f7;
+  --dialog-mask: #111b3273;
+  --shadow: 0 2px 5px #1a2a4610;
+
+  /* Diagram, including SVG labels, arrowheads and minimap. */
+  --card-line: #bcc8dd;
+  --card-active: color-mix(in srgb, var(--accent) 4%, var(--surface));
+  --card-path: color-mix(in srgb, var(--accent) 80%, var(--surface));
+  --card-shadow: 0 3px 6px #1b2c4f0b;
+  --counter-line: #cfd8ea;
+  --edge: #7989a2;
+  --edge-text: #47566e;
+  --grid: #c9d3e3;
+  --mini-node: #a5b3cd;
+  --mini-mask: color-mix(in srgb, var(--canvas) 74%, transparent);
+
+  /* Code stays on a dark surface. */
+  --code-bg: var(--chrome);
+  --code-text: #f1f5ff;
+  --code-file: #e1e7f5;
+  --code-number: #a2b1cb;
+  --code-hover: color-mix(in srgb, var(--code-bg) 92%, white);
+  --code-current: color-mix(in srgb, var(--accent) 36%, var(--code-bg));
+  --code-marker: color-mix(in srgb, var(--accent) 50%, white);
+  --code-keyword: #a4c6ff;
+  --code-string: #9de4d6;
+}
+
+.swatch[data-sample="default"] {
+  --accent: var(--default-accent);
+  --chrome: var(--default-chrome);
+}
+:root[data-palette="teal"], .swatch[data-sample="teal"] {
+  --accent: #00766e;
+  --chrome: #122c32;
+  --canvas: #f3f9f8;
+}
+:root[data-palette="violet"], .swatch[data-sample="violet"] {
+  --accent: #7040c5;
+  --chrome: #262039;
+  --canvas: #f8f6fc;
+}
+:root[data-shape="soft"] {
+  --button-radius: 18px;
+  --card-radius: 18px;
+  --panel-radius: 16px;
+  --badge-radius: 12px;
+}
+:root[data-shape="square"] {
+  --button-radius: 3px;
+  --card-radius: 4px;
+  --panel-radius: 4px;
+  --badge-radius: 3px;
+}

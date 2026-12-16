@@ -242,17 +242,7 @@ function describePlainFlow(route: GraphNode, index: GraphIndex): string {
   const external = nodesFromEdges(flowEdges, index, ["connects_to"], ["external_api"]);
   const published = nodesFromEdges(flowEdges, index, ["publishes_to"], ["message_topic"]);
   const queued = nodesFromEdges(flowEdges, index, ["enqueues"], ["queue"]);
-  const routeText = String(route.metadata?.path ?? route.label);
-  const handlerName = handler ? methodName(handler) : route.label;
-  const handlerSubject = handler ? ownerSubject(handler) : "request";
-  const requestSubject = /:[A-Za-z0-9_]*id\b/i.test(routeText)
-    ? "a " + singularize(handlerSubject)
-    : handlerSubject;
-  const actor = /(^|\/)admin(\/|$)|admin/i.test(routeText + " " + handlerName)
-    ? "An administrator"
-    : "A user or connected client";
-  const requestAction = actionPhrase(handlerName.replace(/Admin(istrator)?/gi, ""), requestSubject);
-  const sentences = [actor + " asks the system to " + requestAction + "."];
+  const sentences = [handler ? route.label + " is handled by " + handler.label + "." : "No handler was resolved."];
   if (guards.length) {
     const authorization = guards.some((node) => /auth|permission|role|access|jwt/i.test(node.label));
     sentences.push(authorization
@@ -261,8 +251,8 @@ function describePlainFlow(route: GraphNode, index: GraphIndex): string {
   }
   const steps = uniqueStrings(calls.map(plainFlowStep)).slice(0, 4);
   if (steps.length) sentences.push("It then " + naturalList(steps) + ".");
-  if (reads.length) sentences.push("It reads the required data from " + plainNameList(reads) + ".");
-  if (writes.length) sentences.push("It saves changes to " + plainNameList(writes) + ".");
+  if (reads.length) sentences.push("The handler may read data from " + plainNameList(reads) + ".");
+  if (writes.length) sentences.push("The handler may write to " + plainNameList(writes) + ".");
   if (external.length) sentences.push("It also communicates with " + plainNameList(external) + ".");
   if (published.length) sentences.push("It publishes an asynchronous message to " + plainNameList(published) + ".");
   if (queued.length) sentences.push("It schedules background work in " + plainNameList(queued) + ".");
@@ -604,6 +594,7 @@ function actionPhrase(name: string, fallbackSubject: string): string {
   if (/^(run|execute|handle|process)$/.test(first) && meaningful[0] && verbs[meaningful[0].toLowerCase()]) {
     first = String(meaningful.shift()).toLowerCase();
   }
+  if (["delete", "remove", "destroy", "clear"].includes(first)) return "call the method " + name;
   const verb = verbs[first] || "perform";
   let object = meaningful.join(" ").toLowerCase();
   object = object.replace(/\buser items\b/g, "a user's items");
@@ -625,7 +616,7 @@ function conjugateAction(phrase: string): string {
     clear: "clears", check: "checks", calculate: "calculates", count: "counts", send: "sends",
     publish: "publishes", notify: "notifies", process: "processes", run: "runs", start: "starts",
     stop: "stops", record: "records", synchronize: "synchronizes", import: "imports", export: "exports",
-    perform: "performs",
+    call: "calls", perform: "performs",
   };
   return (forms[verb] || verb) + (rest.length ? " " + rest.join(" ") : "");
 }

@@ -1,3 +1,6 @@
+import { querySearch } from "./search.js";
+import { countByType } from "./inventory.js";
+import { explorePath, type NavigationOptions } from "./navigation.js";
 import type {
   ArchitectureGraph,
   GraphEdge,
@@ -9,18 +12,26 @@ import type {
 } from "./types.js";
 import { graphEdgeTypes, graphNodeTypes } from "./types.js";
 import { ATLAS_VERSION } from "../version.js";
+import { edgeKey } from "./edge-key.js";
 
 const validNodeTypes = new Set<string>(graphNodeTypes);
 const validEdgeTypes = new Set<string>(graphEdgeTypes);
+type EdgeInput = Omit<GraphEdge, "id"> & { id?: string };
 
 export class GraphBuilder {
   readonly nodes = new Map<string, GraphNode>();
   readonly edges = new Map<string, GraphEdge>();
+  private readonly waiting = new Map<string, Map<string, EdgeInput>>();
 
   addNode(node: GraphNode): GraphNode {
     const current = this.nodes.get(node.id);
     if (!current) {
       this.nodes.set(node.id, node);
+      const pending = this.waiting.get(node.id);
+      if (pending) {
+        this.waiting.delete(node.id);
+        for (const edge of pending.values()) this.addEdge(edge);
+      }
       return node;
     }
     const merged = {
@@ -32,9 +43,17 @@ export class GraphBuilder {
     return merged;
   }
 
-  addEdge(edge: Omit<GraphEdge, "id"> & { id?: string }): GraphEdge | null {
-    if (!this.nodes.has(edge.from) || !this.nodes.has(edge.to)) return null;
-    const key = `${edge.from}|${edge.type}|${edge.to}|${edge.label ?? ""}`;
+  addEdge(edge: EdgeInput): GraphEdge | null {
+    const key = edgeKey(edge);
+    // Wait at the first missing endpoint. Registering it retries this edge
+    // and moves it to the second queue only when needed.
+    for (const id of [edge.from, edge.to]) {
+      if (this.nodes.has(id)) continue;
+      const pending = this.waiting.get(id) ?? new Map<string, EdgeInput>();
+      pending.set(key, edge);
+      this.waiting.set(id, pending);
+      return null;
+    }
     const id = edge.id ?? `edge:${encodeURIComponent(key)}`;
     const result: GraphEdge = { ...edge, id };
     this.edges.set(key, result);
@@ -61,7 +80,13 @@ export class GraphBuilder {
   toGraph(project: ArchitectureGraph["project"]): ArchitectureGraph {
     const nodes = [...this.nodes.values()].sort((a, b) => a.id.localeCompare(b.id));
     const edges = [...this.edges.values()].sort((a, b) => a.id.localeCompare(b.id));
-    return { version: ATLAS_VERSION, project, nodes, edges, stats: buildStats(nodes, edges) };
+    const unresolvedEdges = [...this.waiting.values()].flatMap(pending =>
+      [...pending.values()].map(({ from, type, to, label }) => ({
+        from, type, to, ...(label ? { label } : {}),
+        missing: [...new Set([from, to])].filter(id => !this.nodes.has(id)),
+      }))).sort((a, b) => edgeKey(a).localeCompare(edgeKey(b)));
+    return { formatVersion: 1, version: ATLAS_VERSION, project, nodes, edges, stats: buildStats(nodes, edges),
+      ...(unresolvedEdges.length ? { unresolvedEdges } : {}) };
   }
 }
 
@@ -70,9 +95,8 @@ function increment<T extends string>(target: Partial<Record<T, number>>, key: T)
 }
 
 export function buildStats(nodes: GraphNode[], edges: GraphEdge[]): GraphStats {
-  const byNodeType: GraphStats["byNodeType"] = Object.create(null) as GraphStats["byNodeType"];
+  const byNodeType = countByType(nodes);
   const byEdgeType: GraphStats["byEdgeType"] = Object.create(null) as GraphStats["byEdgeType"];
-  for (const node of nodes) increment(byNodeType, node.type);
   for (const edge of edges) increment(byEdgeType, edge.type);
   return { totalNodes: nodes.length, totalEdges: edges.length, byNodeType, byEdgeType };
 }
@@ -103,22 +127,11 @@ export class GraphQuery {
   }
 
   findNode(query: string): GraphNode[] {
-    const needle = query.trim().toLowerCase();
-    if (!needle) return [];
-    return this.graph.nodes
-      .filter((node) => searchableNode(node).includes(needle))
-      .sort((a, b) => scoreNode(b, needle) - scoreNode(a, needle))
-      .slice(0, 100);
+    return this.search(query).map(hit=>hit.node);
   }
 
   search(query: string): GraphSearchResult[] {
-    const needle = query.trim().toLowerCase();
-    if (!needle) return [];
-    return this.findNode(query).map((node) => ({
-      node,
-      score: scoreNode(node, needle),
-      matches: matchingFields(node, needle),
-    }));
+    return querySearch(this.graph,query).results;
   }
 
   getNode(id: string): GraphNode | null {
@@ -189,15 +202,23 @@ export class GraphQuery {
     ]));
   }
 
-  findAsyncFlow(rootId: string): GraphSubgraph {
+  findAsyncRoots(): GraphNode[] {
+    return this.graph.nodes.filter(node => ["message_topic", "queue", "scheduled_job"].includes(node.type) || node.metadata?.cqrsType);
+  }
+
+  findAsyncFlow(rootId: string, job?: string): GraphSubgraph {
     const root = this.nodeMap.get(rootId);
-    if (!root || !["message_topic", "queue"].includes(root.type)) return { nodes: [], edges: [] };
+    if (!root || (!["message_topic", "queue", "scheduled_job"].includes(root.type) && !root.metadata?.cqrsType)) return { nodes: [], edges: [] };
+    const task = job ?? (typeof root.metadata?.job === "string" ? root.metadata.job : undefined);
+    const matches = (edge: GraphEdge) => !task || !["enqueues", "delivers_to", "schedules"].includes(edge.type) ||
+      edge.metadata?.job === task || edge.metadata?.job === "any";
     const flow = this.walk(rootId, "outgoing", 12, new Set([
       "delivers_to", "calls", "reads", "writes", "uses", "connects_to", "publishes_to", "enqueues", "processes",
-    ]));
+      "schedules", "triggers",
+    ]), matches);
     const nodeIds = new Set(flow.nodes.map((node) => node.id));
     const edgeIds = new Set(flow.edges.map((edge) => edge.id));
-    for (const edge of this.getIncoming(rootId).filter((item) => ["publishes_to", "enqueues"].includes(item.type))) {
+    for (const edge of this.getIncoming(rootId).filter((item) => ["publishes_to", "enqueues", "triggers", "schedules"].includes(item.type) && matches(item))) {
       nodeIds.add(edge.from);
       edgeIds.add(edge.id);
     }
@@ -221,48 +242,16 @@ export class GraphQuery {
     direction: "outgoing" | "both" = "outgoing",
     maxDepth = 20,
   ): GraphSubgraph {
-    if (!this.nodeMap.has(fromId) || !this.nodeMap.has(toId)) return { nodes: [], edges: [] };
-    if (fromId === toId) return { nodes: [this.nodeMap.get(fromId)!], edges: [] };
-    const queue: Array<{ id: string; depth: number }> = [{ id: fromId, depth: 0 }];
-    const visited = new Set([fromId]);
-    const previous = new Map<string, { nodeId: string; edge: GraphEdge }>();
-    let cursor = 0;
-    while (cursor < queue.length) {
-      const current = queue[cursor++];
-      if (current.depth >= Math.max(1, maxDepth)) continue;
-      const candidates = [
-        ...this.getOutgoing(current.id).map((edge) => ({ edge, next: edge.to })),
-        ...(direction === "both" ? this.getIncoming(current.id).map((edge) => ({ edge, next: edge.from })) : []),
-      ].sort((a, b) => pathEdgePriority(a.edge) - pathEdgePriority(b.edge) || a.edge.id.localeCompare(b.edge.id));
-      for (const candidate of candidates) {
-        if (visited.has(candidate.next)) continue;
-        visited.add(candidate.next);
-        previous.set(candidate.next, { nodeId: current.id, edge: candidate.edge });
-        if (candidate.next === toId) return this.reconstructPath(fromId, toId, previous);
-        queue.push({ id: candidate.next, depth: current.depth + 1 });
-      }
-    }
-    return { nodes: [], edges: [] };
+    const {nodes,edges}=this.explainPath(fromId,toId,{direction,maxDepth});
+    return {nodes,edges};
+  }
+
+  explainPath(fromId:string,toId:string,options:NavigationOptions={}) {
+    return explorePath({nodes:this.nodeMap,outgoing:this.outgoingMap,incoming:this.incomingMap},fromId,toId,options);
   }
 
   private byType(type: GraphNode["type"]): GraphNode[] {
     return this.nodesByType.get(type) ?? [];
-  }
-
-  private reconstructPath(fromId: string, toId: string, previous: Map<string, { nodeId: string; edge: GraphEdge }>): GraphSubgraph {
-    const nodeIds = [toId];
-    const edges: GraphEdge[] = [];
-    let current = toId;
-    while (current !== fromId) {
-      const step = previous.get(current);
-      if (!step) return { nodes: [], edges: [] };
-      nodeIds.push(step.nodeId);
-      edges.push(step.edge);
-      current = step.nodeId;
-    }
-    nodeIds.reverse();
-    edges.reverse();
-    return { nodes: nodeIds.map((id) => this.nodeMap.get(id)!), edges };
   }
 
   private walk(
@@ -270,6 +259,7 @@ export class GraphQuery {
     direction: "incoming" | "outgoing",
     depth: number,
     allowedTypes?: Set<GraphEdgeType>,
+    accept?: (edge: GraphEdge) => boolean,
   ): GraphSubgraph {
     if (!this.nodeMap.has(startId)) return { nodes: [], edges: [] };
     const nodeIds = new Set([startId]);
@@ -281,6 +271,7 @@ export class GraphQuery {
         const edges = direction === "outgoing" ? this.getOutgoing(id) : this.getIncoming(id);
         for (const edge of edges) {
           if (allowedTypes && !allowedTypes.has(edge.type)) continue;
+          if (accept && !accept(edge)) continue;
           edgeIds.add(edge.id);
           const neighbor = direction === "outgoing" ? edge.to : edge.from;
           if (!nodeIds.has(neighbor)) {
@@ -296,38 +287,4 @@ export class GraphQuery {
       edges: [...edgeIds].map((id) => this.edgeMap.get(id)).filter(Boolean) as GraphEdge[],
     };
   }
-}
-
-function pathEdgePriority(edge: GraphEdge): number {
-  if (["handles", "calls", "reads", "writes", "publishes_to", "delivers_to", "enqueues", "processes", "targets", "exposes", "deploys"].includes(edge.type)) return 0;
-  if (["injects", "implements", "uses", "connects_to", "configures", "builds", "publishes", "triggers", "schedules"].includes(edge.type)) return 1;
-  if (["depends_on", "references", "imports", "exports", "provides"].includes(edge.type)) return 2;
-  return 3;
-}
-
-function searchableNode(node: GraphNode): string {
-  return [node.id, node.type, node.label, node.name, node.file, JSON.stringify(node.metadata ?? {})]
-    .filter(Boolean)
-    .join(" ")
-    .toLowerCase();
-}
-
-function scoreNode(node: GraphNode, needle: string): number {
-  const label = node.label.toLowerCase();
-  if (label === needle) return 100;
-  if (label.startsWith(needle)) return 80;
-  if (node.id.toLowerCase().includes(needle)) return 60;
-  return 20;
-}
-
-function matchingFields(node: GraphNode, needle: string): string[] {
-  const fields = {
-    id: node.id,
-    label: node.label,
-    name: node.name ?? "",
-    type: node.type,
-    file: node.file ?? "",
-    metadata: JSON.stringify(node.metadata ?? {}),
-  };
-  return Object.entries(fields).filter(([, value]) => value.toLowerCase().includes(needle)).map(([key]) => key);
 }

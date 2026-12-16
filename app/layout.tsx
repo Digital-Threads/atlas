@@ -15,7 +15,7 @@ export const metadata: Metadata = {
   openGraph: {
     title: "Atlas - Architecture Intelligence Engine",
     description:
-      "Static analysis, exact graph, interactive viewer, and MCP tools for understanding NestJS projects.",
+      "Trace NestJS requests, inspect code and explore dependencies across services locally.",
     type: "website",
   },
   twitter: {

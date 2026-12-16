@@ -1,0 +1,22 @@
+.files-head,.files-tabs,.files-actions {display:flex; align-items:center; gap:8px; flex-wrap:wrap}
+.files-head {justify-content:space-between; width:100%}
+.files-head h2 {font-size:21px; margin:0; line-height:1.3; letter-spacing:-.02em}
+.files-head .btn-outline,.files-tabs,.file-info {background:var(--surface)}
+.files .data-list .btn[data-id] {padding:10px 9px; align-items:center}
+.files .data-root {text-align:left; justify-content:start}
+.files .data-list .btn[data-id] svg:first-child {color:var(--accent)}
+.files .data-root:disabled {opacity:1}
+.files-tabs,.file-info {border:1px solid var(--line); border-radius:var(--card-radius); padding:5px; margin-top:18px}
+.files-tabs .btn {flex:1; padding:0 6px; font-size:13px}
+.files-tabs b {font-size:12px; background:var(--canvas); border:1px solid var(--line); padding:1px 5px; border-radius:var(--badge-radius)}
+.file-info {padding:14px 18px; margin-top:12px}
+.file-info p,.files-blank {color:var(--body); line-height:1.5}
+.lib .file-info h3:not(:first-child) {margin-top:18px}
+.file-info .lib-row {font-size:14px; padding:10px 6px}
+.file-info .lib-row>svg {color:var(--muted)}
+.files-actions {margin-top:8px}
+.files-blank {display:flex; padding:30px; align-items:center; gap:16px; flex-direction:column; text-align:center}
+@media(max-width:970px) {
+  .files-tabs {display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:4px}
+  .file-info {padding:12px}
+}

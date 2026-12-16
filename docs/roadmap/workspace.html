@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Atlas · Связи между проектами</title>
+<style>
+:root{color-scheme:light;--ink:#153a33;--muted:#4d6861;--accent:#00654d;--line:#ceddd8;--pale:#e0f4eb;--mono:"IBM Plex Mono",Consolas,monospace}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);background:#f4f7f5;font:15px/1.48 "IBM Plex Sans",system-ui,sans-serif}
+.wrap{width:min(1160px,94%);margin:auto}
+header{background:#103c34;color:white}
+header .wrap,.bar,.row,.legend,.switch{display:flex;align-items:center;gap:12px;flex-wrap:wrap;justify-content:space-between}
+header .wrap{min-height:56px;padding:8px 0}
+.brand{display:flex;align-items:center;gap:12px;font-weight:700;font-size:21px}
+.brand span{font:14px var(--mono);padding-left:14px;border-left:1px solid #73978c;color:#dbede7}
+header small{color:#d9eae5}
+h1,h2,p{margin:0}
+h1{font-size:clamp(22px,2.5vw,30px);line-height:1.2;letter-spacing:-.8px}
+h2{font-size:20px;line-height:1.3;letter-spacing:-.25px}
+.bar{margin:24px 0 18px}
+.bar p,.legend,footer,.intro{font-size:14px;color:var(--muted)}
+.bar p{margin-top:5px}
+button{min-height:44px;padding:9px 14px;font:inherit;font-weight:600;background:white;color:var(--ink);border:1px solid var(--line);border-radius:8px;cursor:pointer;line-height:1.3}
+button:hover{background:#f1fbf7;border-color:var(--accent)}
+button:focus-visible{outline:3px solid #d75b19;outline-offset:3px}
+.switch{gap:5px;justify-content:flex-start;font-size:14px}
+.switch button[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:white}
+.card{background:white;border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.row{padding:13px 20px}
+#map{display:grid;grid-template-columns:1fr minmax(160px,.75fr) 1fr;align-items:center;padding:26px clamp(22px,6vw,84px);background:radial-gradient(#cfdfda 1px,transparent 1px) 0 0 / 16px 16px,#f5f9f7;border-block:1px solid var(--line)}
+.node{text-align:left;border-radius:11px;font-weight:400;padding:14px 17px;min-width:0;box-shadow:0 3px 7px #103c3408}
+.node b{display:block;font:600 18px var(--mono);letter-spacing:-.7px;overflow-wrap:anywhere;margin:6px 0}
+.node small{font:13px var(--mono);color:var(--muted);overflow-wrap:anywhere}
+.tag{display:inline-block;color:#145746;font-size:12px;font-weight:650;background:var(--pale);border-radius:5px;padding:4px 7px}
+#server .tag{color:#3b5389;background:#e8eef9}
+#server.unavailable{border:2px dashed #9e6623}
+#server.unavailable .tag,.alert{background:#fff1da;color:#7a4405}
+.link{position:relative;display:grid;justify-items:center;align-items:center}
+.link:before{content:"";position:absolute;width:100%;height:3px;background:#467568}
+.link:after{content:"";position:absolute;right:0;border-left:10px solid #467568;border-top:7px solid transparent;border-bottom:7px solid transparent}
+.link button{position:relative;z-index:1;border-radius:22px;font:600 14px var(--mono);padding-inline:12px;color:#305045}
+.link.broken:before{background:repeating-linear-gradient(90deg,#a7793f 0 6px,transparent 6px 10px)}
+.link.broken:after{border-left-color:#a7793f}
+#map button[aria-pressed=true]{background:#ecfaf3;border-color:var(--accent);box-shadow:0 0 0 2px var(--accent)}
+.legend{padding:13px 20px;gap:6px}
+#coverage{font-weight:650}
+#notice{margin-top:12px;padding:13px 18px;border:1px solid #ebcd9e;border-radius:10px}
+#info{margin:16px 0 8px;display:grid;grid-template-columns:1fr 1fr}
+#info>div{min-width:0;padding:20px}
+#info p{margin-top:10px;overflow-wrap:anywhere}
+#info>div+div{border-left:1px solid var(--line);background:#fbfcfb}
+#origin{font:13px var(--mono);overflow-wrap:anywhere;color:var(--muted)}
+pre{background:#12332f;color:#e3f6ef;border-radius:9px;font:14px/1.7 var(--mono);padding:14px;margin:9px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}
+#action{margin-top:14px;color:var(--accent)}
+#help{margin-top:6px;font-size:13px;color:var(--muted)}
+footer{padding:8px 0 26px}
+[hidden]{display:none!important}
+@media(max-width:800px){
+  .wrap{width:93%;max-width:580px}
+  .bar{margin:16px 0 12px}
+  .switch{font-size:13px}
+  .switch button{padding:8px}
+  .row{padding:10px 13px}
+  #map{grid-template-columns:1fr;padding:16px 18px}
+  .node{padding:10px 14px}
+  .node b{font-size:16px;margin:4px 0}
+  .link{height:78px}
+  .link:before{width:3px;height:100%}
+  .link:after{bottom:0;right:auto;border-top:9px solid #467568;border-left:7px solid transparent;border-right:7px solid transparent;border-bottom:none}
+  .link.broken:before{background:repeating-linear-gradient(#a7793f 0 6px,transparent 6px 10px)}
+  .link.broken:after{border-left-color:transparent;border-top-color:#a7793f}
+  .legend{padding:12px 14px}
+  #info{grid-template-columns:1fr}
+  #info>div{padding:15px}
+  #info>div+div{border-top:1px solid var(--line);border-left:0}
+  header small{font-size:12px}
+  .brand{font-size:18px;gap:8px}
+  .brand span{padding-left:8px}
+  pre{font-size:13px}
+}
+</style>
+</head>
+<body>
+<header><div class="wrap"><div class="brand">Atlas <span>demo-shop</span></div><small>Пример из PRD</small></div></header>
+<main class="wrap">
+  <div class="bar">
+    <div><h1>Кто отвечает за товар?</h1><p>Рабочая область · локальное окружение</p></div>
+    <div id="modes" class="switch" role="group" aria-label="Сценарий">
+      <button data-mode="full" aria-pressed="true">Все проекты</button>
+      <button data-mode="version" aria-pressed="false">Другая версия</button>
+      <button data-mode="missing" aria-pressed="false">Нет кода сервера</button>
+    </div>
+  </div>
+  <section class="card" aria-label="Карта системы">
+    <div class="row"><strong id="path">GET /products/:id</strong>
+      <div class="switch" role="group" aria-label="Режим просмотра">
+        <button id="flow" aria-pressed="true">Путь запроса</button>
+        <button id="impact" aria-pressed="false">Влияние RPC</button>
+      </div>
+    </div>
+    <div id="map">
+      <button class="node" id="client" aria-pressed="false">
+        <span class="tag">HTTP · Шлюз</span>
+        <b>edge / api</b><small>ProductsController.get</small>
+      </button>
+      <div class="link" id="bridge"><button id="rpc" aria-pressed="true">gRPC · Get</button></div>
+      <button class="node" id="server" aria-pressed="false">
+        <span class="tag" id="serverTag">gRPC · Каталог</span>
+        <b>catalog / server</b><small id="serverName">CatalogHandler.get</small>
+      </button>
+    </div>
+    <div class="legend"><span id="coverage"></span><span id="contract"></span></div>
+  </section>
+  <div role="status" aria-live="polite" id="notice" class="alert" hidden></div>
+  <section class="card" id="info" aria-label="Основание связи" aria-live="polite">
+    <div>
+      <h2 id="heading"></h2>
+      <p id="body"></p>
+      <button id="action"></button>
+      <p id="help"></p>
+    </div>
+    <div>
+      <div id="origin"></div>
+      <pre id="code"></pre>
+    </div>
+  </section>
+  <footer>Выберите приложение или связь. Данные и код вымышлены. Демо не подключается к сервисам.</footer>
+</main>
+<script>
+"use strict";
+const el = id => document.getElementById(id);
+const modes = [...document.querySelectorAll("[data-mode]")];
+let mode = "full", selected = "rpc", impact = false;
+const snippets = {
+  client: ["edge · src/products.ts · 12–15",
+    "@Get('products/:id')\nget(@Param('id') id: string) {\n  return this.catalog.get({ id });\n}"],
+  rpc: ["definitions · catalog.proto · 4–6",
+    "service Catalog {\n  rpc Get (ById) returns (Product);\n}"],
+  server: ["catalog · src/catalog.ts · 19–22",
+    "@GrpcMethod('Catalog', 'Get')\nget(input: ById) {\n  return this.products.byId(input.id);\n}"]
+};
+function show(){
+  const absent = mode === "missing", changed = mode === "version";
+  modes.forEach(b=>b.setAttribute("aria-pressed",String(mode===b.dataset.mode)));
+  el("path").textContent = impact ? "Изменение shop.v1.Catalog/Get" : "GET /products/:id";
+  el("flow").setAttribute("aria-pressed",String(!impact));
+  el("impact").setAttribute("aria-pressed",String(impact));
+  for (const key of Object.keys(snippets)) el(key).setAttribute("aria-pressed",String(key===selected && !impact));
+  el("server").classList.toggle("unavailable",absent);
+  el("bridge").classList.toggle("broken",absent);
+  el("serverTag").textContent = absent ? "Нет исходников" : "gRPC · Каталог";
+  el("serverName").textContent = absent ? "Ожидаемое назначение" : "CatalogHandler.get";
+  el("coverage").textContent = absent ? "2 из 3 репозиториев · неполный охват" : "3 из 3 репозиториев";
+  el("contract").textContent = "Клиент 1.4 · Контракт в definitions " + (changed ? "2.0" : "1.4");
+  el("notice").hidden = mode==="full";
+  el("notice").textContent = absent ? "Каталог указан в привязке клиента. Проверить принимающий код пока нельзя." :
+    changed ? "В definitions 2.0 операция Get заменена на Read. В этом примере шлюз и сервер всё ещё используют 1.4." : "";
+  let title, body, origin, code, action, help, run;
+  const select = key=>{ selected=key; impact=false; show(); };
+  if(impact){
+    title = "Кто зависит от Get?";
+    body = "Один известный клиент — edge / api. Проверьте маршрут GET /products/:id при смене операции." +
+      (absent ? " Реализация сервера и её зависимости пока неизвестны." : " В catalog / server найден обработчик. Проверьте совместимость ответа Product.") +
+      (changed ? " Переход на версию 2.0 потребует обновить обе стороны." : "");
+    origin = "Проверки перед изменением · 1.4";
+    code = "Клиент   edge / api\n         ProductsController.get\nСервер   " + (absent ? "нет исходников" : "catalog / server\n         CatalogHandler.get") + "\nСхема    shop.v1.Catalog/Get";
+    action = "← Вернуться к выбранному шагу";
+    help = "Стрелка на карте сохраняет направление вызова.";
+    run=()=>{impact=false;show()};
+  } else {
+    [origin,code]=snippets[selected];
+    if(selected==="client"){
+      title="Вызов из шлюза";
+      body="HTTP-обработчик запрашивает товар у клиента Catalog. Назначение клиента задаёт привязка CATALOG_CLIENT в локальном окружении.";
+      action="Открыть контракт →"; run=()=>select("rpc");
+    } else if(selected==="rpc"){
+      title="Кто принимает вызов Get?";
+      body=absent ? "Есть вызов, описание RPC и имя сервиса. Чтобы подтвердить обработчик, подключите проект catalog." :
+        "Шлюз вызывает метод shop.v1.Catalog/Get. В проекте catalog найден соответствующий обработчик. Проект definitions описывает передаваемые данные.";
+      if(changed){
+        origin="Установленный пакет 1.4 и definitions 2.0";
+        code="1.4   rpc Get  (ById) returns (Product);\n2.0   rpc Read (ById) returns (Product);";
+      }
+      action=absent?"Показать границу →":"К обработчику →";
+      run=()=>select("server");
+    } else if(absent){
+      title="Здесь заканчивается известный путь";
+      body="Исходники получателя не подключены. Приём запроса и работа с данными остаются неизвестными.";
+      origin="Локальное описание системы";
+      code="client: CATALOG_CLIENT\ntarget: catalog/server\ncontract: shop.v1.Catalog";
+      action="Подключить каталог в примере";
+      run=()=>{mode="full";show()};
+    } else {
+      title="Обработчик в другом проекте";
+      body="Сервер получает идентификатор и передаёт его в products.byId. По коду можно проверить, куда ведёт вызов. Реальное выполнение не наблюдалось.";
+      action="Проверить влияние RPC"; run=()=>{impact=true;show()};
+    }
+    help = "По коду и локальной конфигурации · выполнение не наблюдалось";
+  }
+  for (const [id,text] of Object.entries({heading:title,body,origin,code,action,help})) el(id).textContent=text;
+  el("action").onclick=run;
+}
+modes.forEach(b=>b.onclick=()=>{mode=b.dataset.mode; show()});
+for(const key of Object.keys(snippets)) el(key).onclick=()=>{selected=key; impact=false; show()};
+el("flow").onclick=()=>{impact=false;show()};
+el("impact").onclick=()=>{impact=true;show()};
+document.addEventListener("keydown", e=>{
+  if(e.key==="Escape" && impact){impact=false;show();el(selected).focus()}
+});
+show();
+</script>
+</body>
+</html>

@@ -1,0 +1,83 @@
+{
+  "revision": "975698c063ab6b4aea2e7e507d36cc2733e4032b",
+  "platform": "Linux WSL2",
+  "date": "2026-12-14",
+  "tests": {
+    "tests": 107,
+    "pass": 107,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 0,
+    "todo": 0
+  },
+  "touchEmulation": [
+    "Touch 360 controls across states 162 source, Impact, table and Back passed",
+    "Touch 390 controls across states 171 source, Impact, table and Back passed",
+    "Touch 768 controls across states 232 source, Impact, table and Back passed",
+    "Touch 1024 controls across states 232 source, Impact, table and Back passed"
+  ],
+  "keyboard": [
+    "Native zoom 1280 720 → 640 × 360 × 2",
+    "Forced colors, deep search, bookmark and history passed",
+    "Keyboard playback stopped before the branch, selected step and evidence agreed",
+    "Native keyboard, source, Impact, catalog, table and Back passed"
+  ],
+  "orcaSpeechOutput": [
+    "Orca Маршрут 1 из 1. POST /api/users",
+    "Orca Шаг 1 из 6. HTTP-запрос. POST /api/users",
+    "Orca Шаг 6 из 6. Запись. User. Предположение. src/users.service.ts, строка 12",
+    "Orca Входов 8 · Путей 21",
+    "Orca Карточка · UsersService.create",
+    "Orca 1 из 12. public.profiles · SQL",
+    "Orca Таблица public.profiles · SQL. Связь 1 из 2. Исходящая. Внешний ключ. public.users.",
+    "Orca Таблица drizzle_events",
+    "Orca Карточка · GET /c99/r9",
+    "Orca Шаг 5 из 7. Метод. WorkerService.retry. src/main.ts, строка 16"
+  ],
+  "contrast": [
+    "default minimum graphics / text 3.34 5.44",
+    "teal minimum graphics / text 3.33 4.92",
+    "violet minimum graphics / text 3.31 5.59"
+  ],
+  "visualDiffFraction": {
+    "website-1280": 0.0,
+    "request-1280": 0.0004752604166666667,
+    "website-390": 0.0,
+    "request-390": 0.0
+  },
+  "nodeVersions": [
+    "22.13.0",
+    "24.22.2"
+  ],
+  "packageSmokePasses": 2,
+  "sha256": {
+    "Atlas-M5-local.zip": "41b0e59b9b718edbba490edd85cc1c94a9fe726c7e138fa51df6e970db6a5a38",
+    "dthreads-atlas-0.4.1.tgz": "4b480d00d022cd1e3687b935a7f65291a613d20a53f601621e5608c067e2c221"
+  },
+  "portable": {
+    "chromium": [
+      "chromium 147.0.7727.15 390 file → demo → source → impact → return → search",
+      "chromium 147.0.7727.15 1280 file → demo → source → impact → return → search",
+      "chromium 390 checkout, disclosure, map, Back, one project script",
+      "chromium 390 density, select, search, Enter, card, Back",
+      "chromium 1280 checkout, disclosure, map, Back, one project script",
+      "chromium 1280 density, select, search, Enter, card, Back"
+    ],
+    "firefox": [
+      "firefox 148.0.2 390 file → demo → source → impact → return → search",
+      "firefox 148.0.2 1280 file → demo → source → impact → return → search",
+      "firefox 390 checkout, disclosure, map, Back, one project script",
+      "firefox 390 density, select, search, Enter, card, Back",
+      "firefox 1280 checkout, disclosure, map, Back, one project script",
+      "firefox 1280 density, select, search, Enter, card, Back"
+    ],
+    "webkit": [
+      "webkit 26.4 390 file → demo → source → impact → return → search",
+      "webkit 26.4 1280 file → demo → source → impact → return → search",
+      "webkit 390 checkout, disclosure, map, Back, one project script",
+      "webkit 390 density, select, search, Enter, card, Back",
+      "webkit 1280 checkout, disclosure, map, Back, one project script",
+      "webkit 1280 density, select, search, Enter, card, Back"
+    ]
+  }
+}

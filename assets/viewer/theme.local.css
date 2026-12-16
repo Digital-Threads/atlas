@@ -1,0 +1,10 @@
+/* Personal overrides for this folder. Atlas creates this file once.
+   Choose the default palette and shape, uncomment values, then reload flow.html.
+   See theme.css for every available setting. */
+:root {
+  /* --default-accent: #9b315f; */
+  /* --default-chrome: #292132; */
+  /* --button-radius: 6px; */
+  /* --button-height: 40px; */
+  /* --card-radius: 10px; */
+}

@@ -10,13 +10,13 @@ permissions:
 
 jobs:
   publish:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
         with:
-          node-version: 22.13.1
+          node-version: 24.x
           registry-url: https://registry.npmjs.org
           cache: npm
       - run: npm ci
@@ -24,7 +24,14 @@ jobs:
         run: |
           package_version=$(node -p "require('./package.json').version")
           test "$GITHUB_REF_NAME" = "v$package_version"
+          node -e 'const v = require("./package.json").version; const lock = require("./package-lock.json"); if (v !== lock.version || v !== lock.packages[""].version) process.exit(1)'
       - run: npm run check
-      - run: npm publish --access public --provenance
+      - name: Verify the CLI and package the tested build
+        run: |
+          test "v$(node dist/cli/index.js --version)" = "$GITHUB_REF_NAME"
+          archive="$(npm pack --ignore-scripts --silent --pack-destination "$RUNNER_TEMP")"
+          sha256sum "$RUNNER_TEMP/$archive"
+          echo "ARCHIVE=$RUNNER_TEMP/$archive" >> "$GITHUB_ENV"
+      - run: npm publish "$ARCHIVE" --ignore-scripts --access public --provenance
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

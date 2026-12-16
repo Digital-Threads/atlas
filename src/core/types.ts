@@ -1,7 +1,7 @@
 export const graphNodeTypes = [
   "project", "folder", "file", "package", "module", "controller", "service",
-  "provider", "repository", "use_case", "port", "adapter", "entity", "dto", "method", "function", "route",
-  "guard", "pipe", "interceptor", "middleware", "decorator", "database",
+  "provider", "repository", "use_case", "port", "adapter", "entity", "dto", "method", "function", "route", "unresolved_operation",
+  "graphql_operation", "rpc_contract", "rpc_field", "guard", "pipe", "interceptor", "middleware", "decorator", "database",
   "table", "column", "model", "environment_variable", "external_api",
   "message_broker", "message_topic", "queue", "processor",
   "schema", "index", "constraint", "migration", "materialized_view",
@@ -35,6 +35,49 @@ export interface SourceLocation {
   startLine?: number;
   endLine?: number;
 }
+
+export type ModuleIssue = {
+  file:string;
+  line:number;
+  field:"module"|"middleware"|"controllers"|"providers"|"imports"|"exports";
+  reason:"dynamic"|"conditional"|"ambiguous"|"unresolved"|"external"|"factory"|"cycle";
+  name?:string;
+};
+
+export type HandlerFact = {
+  sourceMethod?:string;
+  scope:"application"|"module"|"controller"|"handler"|"parameter";
+  kind:"middleware"|"guard"|"pipe"|"interceptor"|"filter"|"return"|"throw"|"status"|"response";
+  file:string;
+  line:number;
+  name?:string;
+  conditional?:boolean;
+};
+
+export interface MethodBinding extends SourceLocation {
+  token:string;
+  implementation:string;
+  strategy:"useClass"|"useExisting"|"useFactory";
+}
+
+export interface MethodGap {
+  kind: "external" | "interface" | "abstract" | "preview" | "unresolved" | "ambiguous" | "binding" | "dynamic" | "accessor" | "collection";
+  file?:string;
+  startLine?:number;
+  package?:string;
+}
+
+export type DataFields=Partial<Record<"where"|"select"|"data"|"input"|"result",string[]>>;
+
+export type IntegrationSite = {
+  module:string; symbol:string; line:number; version?:string;
+} & ({kind:"client"; operation:string; created:number} | {kind:"send"|"receive"});
+
+export type CodeRule = {
+  kind:"branch"|"state"|"access";
+  guardLine?:number;
+  line:[number,number];yes?:[number,number];no?:[number,number];
+};
 
 export interface GraphNode {
   id: string;
@@ -74,7 +117,102 @@ export interface GraphStats {
   byEdgeType: Partial<Record<GraphEdgeType, number>>;
 }
 
+export interface GrpcConstant extends SourceLocation {
+  name:string; service:string; startLine:number;
+  specifier?:string;
+  controller?:{name:string; methods:string[]; line:number};
+}
+
+export interface WorkspaceLink {
+  automatic?:{
+    module:string;token:string;method:string;decorator?:boolean;listener:SourceLocation;
+    senderEvidence?:SourceLocation & {label:string};
+    otherDeclarations?:(SourceLocation & {label:string})[];
+  };
+  review?: {
+    from:string[]; configured:string[]; possibleEntries:string[]; importHint?:string;
+    factories?:{client:string;servers:Record<string,string>};
+    suffix?:string; dynamic?:boolean; operation?:string;
+  };
+  applications?: {from:string; to:string};
+  serviceDeclaration?: GrpcConstant;
+  handlerDeclaration?: GrpcConstant;
+  id: string;
+  source: string;
+  destination?: string;
+  client: string;
+  protocol: "http" | "grpc" | "graphql" | "kafka" | "nats" | "bull" | "outbox";
+  outbox?: { store:string; groups:string[]; transport:string; cluster:string };
+  externalScope?: string;
+  dynamicPath?: boolean;
+  addressConflict?: { entry:string; handler:string; site:SourceLocation; operation:string };
+  addressPath?: {base:string; suffix:string; path:string};
+  transportSite?: SourceLocation;
+  transportMethod?: string;
+  collection?: {slug:string; route:SourceLocation; registration:SourceLocation; schema:SourceLocation};
+  rewrite?: { from:string; to:string; path:string };
+  channel?: {
+    id:string; cluster:string; group:string; replicas?:number; pattern:string;
+    environment?:string; prefix?:string; prefixVariable?:string;
+    mismatch?:{field:"transport"|"environment"|"cluster"|"prefix"|"pattern"|"queue"|"job";expected:string;actual:string};
+    candidate?:{id:string;site:SourceLocation};
+  };
+  operation: string;
+  entry?: string;
+  endpoint?: string;
+  candidates?: string[];
+  observations?:number;
+  status: "linked" | "unresolved" | "ambiguous" | "external" | "incompatible";
+  reason?: string;
+  caller: string;
+  configuration?: SourceLocation & {
+    key:string;
+    inCaller?:boolean;
+    variable?:string;
+    definition?:SourceLocation;
+  };
+  handler?: string;
+  site: SourceLocation;
+  server?: SourceLocation;
+  contract?: SourceLocation & {
+    id: string; version?: string; installed?: string;
+    client?: SourceLocation & {version:string};
+    packageVersion?: string;
+    comparison?: "identical" | "different" | "unknown" | "client_only";
+  };
+}
+
+export type LinkProposal = {
+  from:string; client:string; calls:string[];
+  kind:"domain";
+} | {
+  from:string; client:string; calls:string[];
+  kind:"route"; target:string; basePath:string; entry:string; variable:string; sites:SourceLocation[];
+};
+
+export interface WorkspaceSnapshot {
+  proposals?: LinkProposal[];
+  localRules?: {bindings:number; channels:number; skipped:number};
+  discovered?: number;
+  discovery?: {unselected:string[]; unrecognized:string[]; ignored:number};
+  id: string;
+  environment: string;
+  revision: string;
+  projects: Array<{
+    id: string; directory?:string; role?: string; revision?: string; commit?: string; version?: string; available: boolean;
+    applications: string[]; files: number; routes: number;
+  }>;
+  links: WorkspaceLink[];
+  unmatchedRuntime?: Array<{from:string;to:string;type:GraphEdgeType;count:number}>;
+  packages: Array<{ consumer: string; provider: string; name: string; requested: string; version: string;
+    installed?: string; lockfile?:"bun.lock"; staleNpm?:string; packageVersion?: string; fingerprint?:string; status: "match" | "mismatch" | "conflict" | "unknown"; resolved: number; candidates: number }>;
+  issues: string[];
+}
+
 export interface ArchitectureGraph {
+  runtimePaths?: {parent:number; edge:string; count:number; test?:boolean}[];
+  formatVersion?: number;
+  workspace?: WorkspaceSnapshot;
   version: string;
   project: {
     name: string;
@@ -85,6 +223,7 @@ export interface ArchitectureGraph {
   nodes: GraphNode[];
   edges: GraphEdge[];
   stats: GraphStats;
+  unresolvedEdges?: Array<Pick<GraphEdge, "from" | "type" | "to" | "label"> & { missing: string[] }>;
 }
 
 export interface ScannedFile {
@@ -94,6 +233,7 @@ export interface ScannedFile {
   size: number;
   hash?: string;
   lastModified: string;
+  changedAtMs?: number;
 }
 
 export interface ScanMetadata {
@@ -110,10 +250,15 @@ export interface ScanMetadata {
   cacheHit?: boolean;
   inputFingerprint?: string;
   analysisCacheVersion?: number;
+  workspaceCacheVersion?: number;
+  workspaceEnvironment?:string;
+  linkInputs?:Record<string,string>;
+  reusedLinks?:number;
   viewerFingerprint?: string;
   runtimeEvents?: number;
   runtimeMergedAt?: string;
   runtimeFingerprint?: string;
+  staticFingerprint?: string;
   detectedStacks: DetectedStack[];
 }
 
@@ -156,6 +301,8 @@ export interface ScanProgress {
 }
 
 export interface ScanOptions {
+  discoveryRoot?:string;
+  ignore?: string[];
   projectPath: string;
   outputPath?: string;
   incremental?: boolean;
@@ -178,6 +325,10 @@ export interface RuntimeTraceNode {
 }
 
 export interface RuntimeTraceEvent {
+  span?: {snapshot:string; traceId:string; id:string; parentId?:string};
+  schemaVersion?: 1;
+  workspaceRevision?: string;
+  label?: string;
   from: string;
   to: string;
   type: GraphEdgeType;

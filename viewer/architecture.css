@@ -1,0 +1,63 @@
+.topology {flex:1; min-height:0; display:grid; grid-template-columns:minmax(0,1fr) clamp(300px,27vw,370px); grid-template-rows:100%}
+.topo-main {position:relative; display:flex; flex-direction:column; background:var(--canvas); min-height:0; padding-bottom:62px}
+.topo-heading {display:flex; align-items:center; gap:10px; padding:14px 18px 0; flex:none}
+.topo-heading .select {max-width:55%}
+.topo-heading>span {margin-left:auto; font-size:13px; color:var(--muted)}
+.topo-heading .btn-link {min-width:0; padding-left:0}
+.topo-heading .btn-outline {flex:none; font-size:13px; background-color:var(--surface)}
+.topo-heading .btn-link span,.topo-node strong,.topo-node span {white-space:nowrap; text-overflow:ellipsis; overflow:hidden}
+.topo-chart {flex:1; min-height:0; position:relative}
+.topo-node {display:flex; flex-direction:column; justify-content:center; text-align:left; height:100%; gap:5px; padding:0 14px}
+.topo-node div {display:flex; align-items:center; gap:7px; font-size:12px; font-weight:550; color:var(--muted)}
+.topo-node strong {font-size:16px; line-height:1.3}
+.topo-node b {margin-left:auto; color:var(--accent-text); background:var(--active); border-radius:var(--badge-radius); padding:1px 6px}
+.topo-node svg,.topo-chart .selected .topo-node div {color:var(--accent)}
+.topo-chart .guess .topo-node :is(div,svg) {color:var(--inference)}
+.topo-chart .react-flow__node.atlas-core {color:var(--on-chrome); background:var(--chrome); border-color:var(--chrome)}
+.atlas-core .topo-node {background:var(--chrome);border-radius:inherit;color:var(--on-chrome)}
+.atlas-core .topo-node div,.atlas-core .topo-node svg,.topo-chart .atlas-core.selected .topo-node div {color:var(--brand)}
+.topo-panel {padding:22px 18px 32px; border-left:1px solid var(--line); overflow:auto; scrollbar-width:thin; overscroll-behavior:contain}
+.topo-context>div {display:flex; align-items:center; gap:8px; font-size:13px; color:var(--muted)}
+.topo-context h2 {font-size:20px; margin:9px 0 12px}
+.topo-points {padding:10px; border:1px solid var(--line); background:var(--canvas); border-radius:var(--card-radius); margin:12px 0}
+.topo-points>div {display:flex; align-items:center; gap:10px; font-size:14px; min-height:36px}
+.topo-points b {display:grid; place-items:center; width:24px; height:24px; flex:none; border-radius:var(--button-radius);
+  background:var(--chrome); color:var(--on-chrome)}
+.topo-points div+div b {background:var(--accent); color:var(--on-accent)}
+.topo-points .btn {margin-left:auto}
+.topo-actions {display:flex; flex-wrap:wrap; gap:7px; font-size:13px}
+.topo-panel .lib-facts {padding:14px 0}
+.topo-panel .lib-facts strong {display:block; margin-bottom:8px}
+.topo-panel .lib-facts .lib-type {margin-bottom:6px}
+.topo-object .btn-link {text-align:left; padding-left:0}
+.topo-object {margin:12px 0}
+.topo-list {padding-top:14px; border-top:1px solid var(--line)}
+.topo-list .lib-row {gap:9px}
+.topo-list .lib-row[aria-pressed=true] small {color:var(--accent-text)}
+@media (max-width:1040px) {
+  .topo-node {gap:3px; padding:0 10px}
+  .topo-node strong {font-size:14px}
+}
+@media (max-width:760px) {
+  .topology {display:flex; flex-direction:column; overflow:auto; overscroll-behavior:contain}
+  .topo-main {height:clamp(428px,55dvh,512px); flex:none; padding-bottom:60px}
+  .topo-heading {padding:8px 10px 0; gap:6px}
+  .topo-heading>span {font-size:12px}
+  .topo-heading .btn-outline {font-size:12px; padding:0 7px}
+  .topo-panel {border-left:none; border-top:1px solid var(--line); padding:14px 16px 30px; overflow:visible}
+  .topo-context h2 {margin:6px 0 10px}
+  .topo-panel .lib-facts .btn-link {min-height:44px}
+}
+@media (prefers-reduced-motion:no-preference) {
+  .react-flow__edge.chosen .react-flow__edge-path {animation:atlas-flow .62s ease-out}
+  @keyframes atlas-flow {from {stroke-dasharray:6 5; stroke-dashoffset:44} 98% {stroke-dasharray:6 5; stroke-dashoffset:0}}
+}
+
+.topo-heading .topo-more {margin-left:auto; flex:none}
+.topology .map-tools .btn {white-space:nowrap; width:auto}
+.catalog:focus-visible {outline:none}
+.topo-context .topo-mismatch {display:flex;align-items:start;gap:6px;font-size:13px;line-height:1.5;overflow-wrap:anywhere;color:var(--inference);background:var(--inference-bg);border-radius:var(--button-radius);padding:10px;margin-bottom:10px}
+.topo-mismatch svg {flex:none;margin-top:2px}
+@media(max-width:760px) {
+  .topo-main[data-single-side=true] {height:clamp(334px,42dvh,385px)}
+}
