@@ -1,4 +1,4 @@
-import {ProtoComparison} from "./review-evidence";
+import {ProtoComparison,ReviewReason} from "./review-evidence";
 import { applicationLabel } from "./application-label";
 import { serviceTitle } from "./topology";
 import { fieldText } from "./data-fields";
@@ -16,7 +16,7 @@ import { batchSize } from "./request-settings";
 import { AddressSource, ContractVersion } from "./link-facts";
 import { rememberCatalog, readTrail, trailState, returnToOrigin, type Origin } from "./history";
 import { Graphic } from "./graphic";
-import { reasons, kinds } from "./labels";
+import { kinds } from "./labels";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { requestEntry, requestChoices, requestFlow, type FlowStep, type RequestIndex } from "../src/core/request-flow";
@@ -657,7 +657,7 @@ function Explorer({ index, initial, appearance }: {
           {step.remote.endpoint && <p>{msg("Схема GraphQL ·")+" "}{step.remote.client}{step.remote.endpoint}</p>}
           {step.remote.rewrite && <p>{msg("На сервере после замены префикса ·")+" "}{step.remote.rewrite.path}</p>}
           <AddressSource link={step.remote} open={line=>browse({tab:"all",id:step.remote?.caller,line:String(line)})}/>
-          {step.remote.reason && (!step.remote.review?.deployment || step.remote.reason==="unknown_service") && !step.remote.review?.factories && !(step.remote.configuration && step.remote.reason==="missing_binding") && <p>{reasons[step.remote.reason]}</p>}
+          <ReviewReason link={step.remote}/>
           {step.remote.status!=="linked" && step.remote.protocol==="grpc" && <>
             {!step.remote.review?.deployment && <p>{msg("В снимке нет подтверждённого обработчика gRPC. Проверьте, включены ли исходники сервера, и сверьте пакет, сервис и метод. Совпадения имени недостаточно.")}</p>}
             {step.remote.reason!=="shared_sender" && step.remote.review && step.remote.review.from.length>1 && <p>{msg("Этот код вызывают несколько приложений. Проверьте адрес клиента отдельно для каждого приложения.")}</p>}

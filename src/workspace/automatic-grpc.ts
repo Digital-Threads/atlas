@@ -157,7 +157,10 @@ export function automaticGrpc(builder:GraphBuilder, schemas:ClientSchemas, packa
         link.reason="shared_sender";
         return;
       }
-    } else if(evidence.length>1 || (evidence[0]?.packages.length && !evidence[0].packages.includes(link.client))){
+    } else if(evidence.length===1 && !evidence[0].packages.length){
+      link.reason="client_registration_unverified";
+      return;
+    } else if(evidence.length>1 || (evidence[0] && !evidence[0].packages.includes(link.client))){
       link.reason="client_registration_conflict";
       return;
     } else if(sources) {

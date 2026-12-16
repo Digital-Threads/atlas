@@ -1,4 +1,4 @@
-import {deploymentTitle,ReviewGroups} from "./review-evidence";
+import {deploymentTitle,registrationIssue,ReviewGroups} from "./review-evidence";
 import { msg, locale } from "./i18n";
 import { callSite, serviceTitle, involvesProject } from "./topology";
 import { RequestPreview } from "./request-preview";
@@ -119,6 +119,7 @@ export function MessageMatches({catalog,links,move,compact=false,project}:{
 }
 
 const reviewLabels={
+  grpc_registration:msg("gRPC · проверить регистрацию клиента"),
   unverified_rpc_address:msg("gRPC · проверить адрес сервера"),
   unknown_sender:msg("gRPC · неизвестен отправитель"),
   shared_sender:msg("gRPC · несколько отправителей"),
@@ -133,11 +134,13 @@ function reviewGroup(link:WorkspaceLink):keyof typeof reviewLabels | undefined {
     if(/^[a-z0-9.-]+\.[a-z][a-z0-9-]*$/i.test(link.client))return "http_domain";
   }
   if(link.protocol!=="grpc")return;
+  if(registrationIssue(link))return "grpc_registration";
   if(link.reason==="unverified_rpc_address" || link.reason==="unknown_sender" || link.reason==="shared_sender")return link.reason;
   if(link.review && !link.review.possibleEntries.length)return "grpc_handler";
 }
 function callStatus(link:WorkspaceLink) {
   const group=reviewGroup(link);
+  if(group==="grpc_registration")return reviewLabels[group];
   return deploymentTitle(link) || (group ? reviewLabels[group] : link.automatic?msg("Найдено автоматически по коду"):statuses[link.status]);
 }
 

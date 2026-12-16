@@ -57,7 +57,7 @@ export { createNestRuntimeInterceptor, RuntimeTracer } from "./runtime/tracer.js
 export type { RuntimeTracerOptions, RuntimeSpan } from "./runtime/tracer.js";
 export type { FileScanOptions, FileScanResult } from "./scanner/file-scanner.js";
 
-const ANALYSIS_CACHE_VERSION = 81;
+const ANALYSIS_CACHE_VERSION = 82;
 
 export async function scanProject(options: ScanOptions): Promise<ScanResult> {
   if (!(await stat(options.projectPath)).isDirectory()) throw new Error("Expected a project directory");

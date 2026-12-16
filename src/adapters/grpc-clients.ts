@@ -52,11 +52,18 @@ function environmentKey(n:Node) {
   if(name && /^[A-Z_][A-Z_0-9]*$/.test(name))return name;
 }
 
-function variableNames(url:Node) {
+function variableNames(url:Node,factory?:Node) {
   const names=new Set<string>();
   for(const n of [url,...url.getDescendantsOfKind(SyntaxKind.PropertyAccessExpression),...url.getDescendantsOfKind(SyntaxKind.ElementAccessExpression)]){
     const key=environmentKey(n);
     if(key)names.add(key);
+  }
+  if((Node.isArrowFunction(factory) || Node.isFunctionExpression(factory)) && Node.isCallExpression(url)){
+    const getter=url.getExpression();
+    const key=url.getArguments()[0];
+    if(Node.isPropertyAccessExpression(getter) && getter.getName()==="get" && Node.isStringLiteral(key) &&
+       /^[A-Z_][A-Z_0-9]*$/.test(key.getLiteralText()) && factory.getParameters().some(p=>
+         p.getSymbol() && p.getSymbol()===getter.getExpression().getSymbol()))names.add(key.getLiteralText());
   }
   return [...names];
 }
@@ -118,37 +125,58 @@ function customRegistration(call:CallExpression,files:Map<SourceFile,string>):Om
   if(!url)return [];
   const file=files.get(url.getSourceFile());
   if(!file)return [];
-  const variables=variableNames(url);
-  if(Node.isArrowFunction(factory) && Node.isCallExpression(url)){
-    const getter=url.getExpression();
-    const key=url.getArguments()[0];
-    if(Node.isPropertyAccessExpression(getter) && getter.getName()==="get" && Node.isStringLiteral(key) &&
-       /^[A-Z_][A-Z_0-9]*$/.test(key.getLiteralText()) && factory.getParameters().some(p=>
-         p.getSymbol() && p.getSymbol()===getter.getExpression().getSymbol()))variables.push(key.getLiteralText());
-  }
+  const variables=variableNames(url,factory);
   return [{client:client.getText(),factory:decl.id,packages:strings(field(options,"package"),files),
     variables,file,startLine:url.getStartLineNumber()}];
 }
 
+// Only inspect a single returned object. A conditional, injected options
+// provider or unknown transport must not fall back to a token-only match.
+function factoryResult(factory:Node|undefined) {
+  if(!Node.isArrowFunction(factory) && !Node.isFunctionExpression(factory))return;
+  const body=factory.getBody();
+  if(!Node.isBlock(body))return body;
+  const statements=body.getStatements();
+  if(statements.length===1 && Node.isReturnStatement(statements[0]))return statements[0].getExpression();
+}
+
+// staticValue resolves module constants by name. Do not let a factory
+// parameter borrow a constant with the same spelling from the outer scope.
+function staticInput(value:Node|undefined,factory:Node|undefined):Node|undefined {
+  if(!value || !factory)return value;
+  if(Node.isAsExpression(value) || Node.isParenthesizedExpression(value) || Node.isSatisfiesExpression(value))
+    return staticInput(value.getExpression(),factory);
+  // Check the relevant fields of an object individually. An injected
+  // settings object in the URL is fine when the package itself is static.
+  if(Node.isObjectLiteralExpression(value))return value;
+  const ids=Node.isIdentifier(value)?[value]:value.getDescendantsOfKind(SyntaxKind.Identifier);
+  if(!ids.some(id=>id.getSymbol()?.getDeclarations().some(d=>factory.containsRange(d.getPos(),d.getEnd()) &&
+    d.getSourceFile()===factory.getSourceFile())))return value;
+}
+
 export function grpcClientRegistrations(element:Node,files:Map<SourceFile,string>):Omit<GrpcClientRegistration,"app">[] {
   if(!Node.isCallExpression(element))return [];
-  if(!nestMember(element.getExpression(),"ClientsModule","register"))return customRegistration(element,files);
+  const asyncClient=nestMember(element.getExpression(),"ClientsModule","registerAsync");
+  if(!asyncClient && !nestMember(element.getExpression(),"ClientsModule","register"))return customRegistration(element,files);
   const value=staticValue(element.getArguments()[0],files);
   const clients=Node.isArrayLiteralExpression(value)?value:staticValue(field(value,"clients"),files);
   if(!Node.isArrayLiteralExpression(clients))return [];
   return clients.getElements().flatMap(item=>{
     const config=staticValue(item,files);
-    if(!nestMember(field(config,"transport"),"Transport","GRPC"))return [];
     const names=strings(field(config,"name"),files);
     if(names.length!==1 || !/^[\w.-]+$/.test(names[0]))return [];
-    const options=staticValue(field(config,"options"),files);
-    const packages=strings(field(options,"package"),files);
+    const factory=asyncClient ? staticValue(field(config,"useFactory"),files) : undefined;
+    const provider=asyncClient ? factoryResult(factory) : config;
+    const registration=staticValue(staticInput(provider,factory),files);
+    const grpc=nestMember(field(registration,"transport"),"Transport","GRPC");
+    const options=grpc ? staticValue(staticInput(field(registration,"options"),factory),files) : undefined;
+    const packages=strings(staticInput(field(options,"package"),factory),files);
     const url=field(options,"url");
     const source=url ?? config;
     if(!source)return [];
     const file=files.get(source.getSourceFile());
     if(!file)return [];
-    const variables=url?variableNames(url):[];
+    const variables=url?variableNames(url,factory):[];
     return [{client:names[0],packages,variables,addressShape:addressShape(url,variables),file,startLine:source.getStartLineNumber()}];
   });
 }

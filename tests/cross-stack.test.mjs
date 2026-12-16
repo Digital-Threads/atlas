@@ -356,3 +356,48 @@ test("a conflicting Nest gRPC client registration prevents even a unique automat
     assert.equal(link.handler,undefined);
   }
 });
+
+test("Nest async client options must agree with the local gRPC package before inferring a handler",async()=>{
+  const root=await cross();
+  const file=resolve(root,"app/apps/web/src/main.ts");
+  const initial=await readFile(file,"utf8");
+  const body='{transport:Wire.GRPC,options:{package:"books.v1",url:process.env.BOOKS_URL}}';
+  const run=async (factory,wrap=false)=>{
+    const clients='[{name:"books.v1",'+factory+'}]';
+    const reg="Rpc.registerAsync("+(wrap?"{clients:"+clients+"}":clients)+")";
+    await writeFile(file,'import {ClientsModule as Rpc, Transport as Wire} from "@nestjs/microservices";\n'+
+      'const PKG="books.v1";const defaults='+body+';const opts=defaults.options;\n'+
+      initial.replace('@Module({controllers:',"@Module({imports:["+reg+"],controllers:"));
+    const {graph}=await discover(root);
+    const [link]=graph.workspace.links;
+    assert.equal(graph.edges.some(e=>e.type==="calls" && e.from===link.caller &&
+      e.to.endsWith("BooksController.list")),link.status==="linked");
+    return link;
+  };
+  const bad=await run('useFactory:async()=>('+body.replace("books.v1","other.v1")+')');
+  assert.equal(bad.status,"unresolved");
+  assert.equal(bad.reason,"client_registration_conflict");
+  assert.equal(bad.handler,undefined);
+  assert.deepEqual(bad.grpcClients[0].variables,["BOOKS_URL"]);
+  for(const factory of [
+    'useFactory:()=>enabled ? '+body+' : other',
+    'useFactory:()=>{if(enabled)return other;return '+body+'}',
+    'useFactory:()=>('+body.replace("Wire.GRPC","Wire.TCP")+')',
+    'useFactory:()=>('+body.replace('"books.v1"',"settings.package")+')',
+    'useFactory:(defaults)=>defaults',
+    'useFactory:(opts)=>({transport:Wire.GRPC,options:opts})',
+    'useFactory:(PKG)=>('+body.replace('"books.v1"',"PKG")+')',
+    'useClass:OptionsFactory',
+  ]){
+    const link=await run(factory);
+    assert.equal(link.status,"unresolved",factory);
+    assert.equal(link.reason,"client_registration_unverified");
+    assert.equal(link.handler,undefined);
+  }
+  const ok=await run('useFactory:async()=>{return '+body+'}',true);
+  assert.equal(ok.handler,"app::method:BooksController.list");
+  assert.deepEqual(ok.grpcClients[0].variables,["BOOKS_URL"]);
+  const configured=await run('useFactory:(cfg)=>('+body.replace("process.env.BOOKS_URL",'cfg.get("BOOKS_HOST")')+')');
+  assert.equal(configured.handler,ok.handler);
+  assert.deepEqual(configured.grpcClients[0].variables,["BOOKS_HOST"]);
+});

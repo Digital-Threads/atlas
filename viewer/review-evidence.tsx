@@ -1,6 +1,18 @@
 import type {WorkspaceLink} from "../src/core/types";
 import {msg} from "./i18n";
 import {Button} from "./ui";
+import {reasons} from "./labels";
+
+export function registrationIssue(link:WorkspaceLink) {
+  return link.reason==="client_registration_conflict" || link.reason==="client_registration_unverified";
+}
+
+export function ReviewReason({link}:{link:WorkspaceLink}) {
+  const {reason,review}=link;
+  if(!reason || review?.factories || (link.configuration && reason==="missing_binding"))return null;
+  if(review?.deployment && reason!=="unknown_service" && !registrationIssue(link))return null;
+  return <p>{reasons[reason]}</p>;
+}
 
 const titles={
   outside:msg("Сервис не найден среди проектов"),

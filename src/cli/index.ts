@@ -121,13 +121,15 @@ program.command("scan")
       const inferred=links.filter(l=>l.automatic).length;
       if(inferred)console.log(russian?"Из них по коду, без проверки адреса при запуске ·":"Inferred from source, runtime address unverified ·",inferred);
       const review=links.filter(l=>l.status!=="external" && l.status!=="linked");
-      if(review.length)console.log(russian?"Требуют проверки ·":"Needs review ·",review.length,russian?"→ Карта → Связи сервисов":"→ Map → Service links");
+      if(review.length)console.log(russian?"Требуют проверки ·":"Needs review ·",review.length,russian?"→ Карта → Связи сервисов":"→ Map → Service connections");
       const grpc=review.filter(l=>l.protocol==="grpc" && l.status==="unresolved");
       if(grpc.length) {
         const counts=new Map<string,number>();
         for(const link of grpc) {
           const state=link.review?.deployment?.state;
-          const reason=state==="no_source" ? (russian?"в проекте получателя нет исходников":"no receiver sources in scan") :
+          const reason=link.reason==="client_registration_conflict" || link.reason==="client_registration_unverified"
+            ? (russian?"проверить регистрацию клиента":"check client registration") :
+            state==="no_source" ? (russian?"в проекте получателя нет исходников":"no receiver sources in scan") :
             state==="outside" ? (russian?"нет проекта с таким именем":"no project matches the service name") :
             state==="missing_method" ? (russian?"метод не найден в этой ревизии":"method absent from scanned revision") :
             link.reason==="unverified_rpc_address" ? (russian?"проверить адрес сервера":"verify server address") :
@@ -157,7 +159,7 @@ program.command("scan")
         const configs=pending.filter(l=>l.configuration).length;
         console.log((russian ? "Проверить HTTP · адрес из кода " : "Review HTTP calls · host in code ")+(pending.length-configs)+
           (russian ? " · из настроек " : " · from configuration ")+configs+
-          (russian ? " · Карта → Связи сервисов" : " · Map → Service links"));
+          (russian ? " · Карта → Связи сервисов" : " · Map → Service connections"));
       }
       if (result.metadata.reusedLinks!==undefined) console.log("Service links reused:",result.metadata.reusedLinks);
       for (const issue of issues) console.warn(issue);

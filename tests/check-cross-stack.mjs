@@ -76,5 +76,24 @@ export async function checkCrossStack(browser) {
       } finally {await page.close();}
     }
   }
-  console.log("Automatic gRPC evidence, separate factory and return to the call site passed");
+  const conflict='ClientsModule.registerAsync([{name:"books.v1",useFactory:async()=>({transport:Transport.GRPC,options:{package:"other.v1",url:process.env.BOOKS_GRPC_URL}})}])';
+  await writeFile(web,(await readFile(web,"utf8")).replace(registration,conflict));
+  const {outputPath}=await discover(root);
+  const url=pathToFileURL(resolve(outputPath,"viewer/index.html")).href;
+  for(const [width,lang] of [[1366,"en"],[390,"ru"]]){
+    const page=await browser.newPage({offline:true,viewport:{width,height:820},reducedMotion:"reduce"});
+    page.setDefaultTimeout(7500);
+    try {
+      await page.goto(url+"?lang="+lang+"#tab=map&mode=calls");
+      await page.locator(".call-list select").last().selectOption("grpc_registration");
+      const call=page.locator(".call-list .lib-row");
+      assert.match(await call.innerText(),lang==="ru"?/проверить регистрацию клиента/:/check client registration/);
+      await call.click();
+      const facts=page.locator(".lib-facts");
+      await facts.locator(".deployment-proof").waitFor();
+      assert.match(await facts.innerText(),lang==="ru"?/пакет клиента отличается/:/client and server packages differ/);
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);
+    } finally {await page.close();}
+  }
+  console.log("Automatic gRPC evidence, conflicting async client, separate factory and return to the call site passed");
 }

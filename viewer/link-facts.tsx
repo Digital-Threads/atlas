@@ -1,11 +1,11 @@
-import {DeploymentEvidence,ProtoComparison} from "./review-evidence";
+import {DeploymentEvidence,ProtoComparison,ReviewReason} from "./review-evidence";
 import { msg } from "./i18n";
 import type { CatalogIndex, Item } from "../src/core/impact";
 import type { WorkspaceLink } from "../src/core/types";
 import { useState } from "react";
 import { Button, Select } from "./ui";
 import { Icon } from "./icon";
-import { reasons, statuses } from "./labels";
+import { statuses } from "./labels";
 
 export function AddressSource({link,open}:{link:WorkspaceLink;open:(line:number)=>void}) {
   const review=link.review;
@@ -157,7 +157,7 @@ export function LinkFacts({detail,catalog,visit,choose}: {
         const caller=catalog.nodes.get(detail.caller);
         if (caller) open(caller,line);
       }}/>
-      {detail.reason && (!detail.review?.deployment || detail.reason==="unknown_service") && !detail.review?.factories && !(detail.configuration && detail.reason==="missing_binding") && <p>{reasons[detail.reason]}</p>}
+      <ReviewReason link={detail}/>
       {!!detail.review?.possibleEntries.length && !detail.candidates?.length && <details className="lib-candidates">
         <summary>{msg("Совпадает операция, получатель не подтверждён")} · {detail.review.possibleEntries.length}</summary>
         {detail.review.factories && <p>{msg("У клиента и сервера совпала операция. Адрес и совместимость схем не подтверждены.")}</p>}
