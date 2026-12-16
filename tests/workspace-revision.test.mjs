@@ -120,7 +120,9 @@ test("R37 · revisions, per-service previews, member removal and interrupted upd
   const dirty=await run("working-tree",["archive"]);
   assert.equal(archive(dirty).commit,archive(initial).commit);
   assert.notEqual(archive(dirty).revision,archive(initial).revision);
-  git("add","--","src/main.ts");
+  // Size and mtime intentionally match the index. Force Git to read the
+  // edited content even when its stat cache cannot distinguish the two.
+  git("add","--renormalize","--","src/main.ts");
   git("commit","-qm","Change only Git identity of the already scanned source");
   const committed=await run("commit",[]);
   assert.notEqual(archive(committed).commit,archive(dirty).commit);
