@@ -71,6 +71,18 @@ for (const installed of [false,true]) test("unary registrations from explicit "+
   assert.ok(graph.workspace.links.some(l=>l.client==="billing.example.org"));
   assert.ok(!graph.workspace.links.some(l=>l.client==="unrelated.example.org"));
   assert.doesNotMatch(JSON.stringify(graph),/fixture-must-never-execute/);
+  if(installed){
+    const direct=registration.split("export {")[0]
+      .replace("const CATALOG","export const CATALOG").replace("function Catalog","export function Catalog");
+    await writeFile(output,direct);
+    assert.equal(rpc(await scan()).handler,"catalog::method:PageController.list");
+    for(const invalid of [direct.replace("export const","const"),direct.replace("export const","export let"),
+      registration.replace("export {","export type {"),registration.replace("export { CATALOG","export { type CATALOG")]){
+      await writeFile(output,invalid);
+      await assert.rejects(scan,/invalid-grpc-declaration/);
+    }
+    await writeFile(output,direct);
+  }
   await writeFile(output,(await readFile(output,"utf8")).replace('["list"]','["other"]'));
   assert.equal(rpc(await scan()).reason,"missing_handler");
   await writeFile(gateway,caller.replace('("Catalog") {}','("Catalog") {list(){ return []; }}'));
