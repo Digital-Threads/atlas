@@ -690,9 +690,17 @@ your workspace includes multiple copies of the same application.
   expression without running the factory or reading environment values.
   Verify the actual server address in each environment before relying on
   a static match.
+- Select **Unverified** in **Service connections** and expand **Where to
+  start** to filter calls by the same key or client. For unresolved calls,
+  Atlas checks matching address keys in selected Helm and Kubernetes
+  values files. A short service name can suggest a project. Check the
+  displayed revision and whether the checkout contains server code.
+  Deployment hints alone never add a handler or a delivery edge.
 - An independently registered grpc-js handler factory can be inspected
   when both packages declare the operation. Open it separately and compare
-  versions. Atlas does not infer a delivery edge from an operation name.
+  versions. Atlas also compares the installed `.proto` files declaring
+  the operation. A difference may be a comment or another service in
+  that file. Equal files do not establish import or runtime compatibility.
 - For Go, inspect literal method-qualified `net/http` registrations and
   supported router groups. Hosting, outer prefixes, dynamic routes and
   middleware may require manual verification.

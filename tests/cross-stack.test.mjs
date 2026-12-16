@@ -109,6 +109,11 @@ test("grpc-js factory stays separate when only the operation is shared across tw
   const [id]=link.review.possibleEntries;
   assert.equal(link.reason,"unverified_rpc_address");
   assert.deepEqual(link.review.factories,{client:"1.0.0",servers:{[id]:"0.8.0"}});
+  assert.equal(link.review.protoFiles[id],"same");
+  await writeFile(resolve(root,"service/node_modules/@demo/contracts/proto/books.proto"),proto+"\n// independent change");
+  const [changed]=(await discover(root)).graph.workspace.links;
+  assert.equal(changed.review.protoFiles[id],"different");
+  assert.equal(changed.handler,undefined);
   const f=buildRequestIndex(graph);
   assert.equal(f.background.filter(b=>b.project==="service").length,1);
   assert.equal(requestFlow(f,id).steps.at(-1).label,"Books.all");

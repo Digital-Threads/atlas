@@ -1,3 +1,4 @@
+import {DeploymentEvidence,ProtoComparison} from "./review-evidence";
 import { msg } from "./i18n";
 import type { CatalogIndex, Item } from "../src/core/impact";
 import type { WorkspaceLink } from "../src/core/types";
@@ -31,7 +32,8 @@ export function AddressSource({link,open}:{link:WorkspaceLink;open:(line:number)
       </div>)}
       {link.applications?.fromApps && <small>{msg("Все отправители регистрируют один пакет и используют одинаковые ключи. Адреса в окружениях могут отличаться.")}</small>}
     </section>}
-    {review && !link.addressConflict && <section className="review-binding">
+    <DeploymentEvidence link={link}/>
+    {review && !review.deployment && !link.addressConflict && <section className="review-binding">
       <span><Icon name="search" size={16}/>{msg("Что проверить")}</span>
       <code>{link.operation} · {link.client}</code>
       <div>{msg("Кто вызывает")} · {link.caller.split("method:").at(-1)}
@@ -155,7 +157,7 @@ export function LinkFacts({detail,catalog,visit,choose}: {
         const caller=catalog.nodes.get(detail.caller);
         if (caller) open(caller,line);
       }}/>
-      {detail.reason && !detail.review?.factories && !(detail.configuration && detail.reason==="missing_binding") && <p>{reasons[detail.reason]}</p>}
+      {detail.reason && (!detail.review?.deployment || detail.reason==="unknown_service") && !detail.review?.factories && !(detail.configuration && detail.reason==="missing_binding") && <p>{reasons[detail.reason]}</p>}
       {!!detail.review?.possibleEntries.length && !detail.candidates?.length && <details className="lib-candidates">
         <summary>{msg("Совпадает операция, получатель не подтверждён")} · {detail.review.possibleEntries.length}</summary>
         {detail.review.factories && <p>{msg("У клиента и сервера совпала операция. Адрес и совместимость схем не подтверждены.")}</p>}
@@ -165,6 +167,7 @@ export function LinkFacts({detail,catalog,visit,choose}: {
           return candidate && <Button key={id} variant="outline" onClick={()=>open(candidate,candidate.line)}>
             <Icon name="file"/><span>{candidate.project} · {candidate.label}
               {detail.review?.factories && <small>{msg("Клиент")} · {detail.review.factories.client} → {msg("Сервер")} · {detail.review.factories.servers[id]}</small>}
+              <ProtoComparison link={detail} id={id}/>
               <small>{candidate.file} · L{candidate.line ?? "?"}</small></span>
           </Button>;
         })}
@@ -193,7 +196,9 @@ export function LinkFacts({detail,catalog,visit,choose}: {
 function HttpTrace({detail,catalog,open}:{
   detail:WorkspaceLink; catalog:CatalogIndex; open:(item:Item,line?:number)=>void;
 }) {
-  const {source,caller,handler,destination,site,server,collection,transportSite}=detail;
+  const {source,caller,handler,site,server,transportSite}=detail;
+  const collection=detail.collection ?? detail.review?.deployment?.collection;
+  const destination=detail.destination ?? (collection && detail.review?.deployment?.project);
   const method=catalog.nodes.get(caller);
   const transport=detail.transportMethod ? catalog.nodes.get(detail.transportMethod) : undefined;
   function step(title:string,at:WorkspaceLink["site"],item?:Item) {

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { resolve } from "node:path";
 import { cross, discover, installFactoryFixture } from "./fixtures/cross-stack.mjs";
@@ -8,6 +8,8 @@ import { buildRequestIndex } from "../dist/index.js";
 export async function checkCrossStack(browser) {
   const root=await cross();
   const web=resolve(root,"app/apps/web/src/main.ts");
+  await mkdir(resolve(root,"app/deploy"));
+  await writeFile(resolve(root,"app/deploy/values.yaml"),"env:\n  BOOKS_GRPC_URL: service:5000\n");
   const source=await readFile(web,"utf8");
   const registration='ClientsModule.register([{name:"books.v1",transport:Transport.GRPC,options:{package:"books.v1",url:process.env.BOOKS_GRPC_URL}}])';
   await writeFile(web,'import {ClientsModule,Transport} from "@nestjs/microservices";'+
@@ -33,6 +35,7 @@ export async function checkCrossStack(browser) {
           const review=page.locator("aside .rpc-review");
           await review.waitFor({state:"attached"});
           assert.match(await review.innerText(),/1\.0\.0.*0\.8\.0/s);
+          assert.match(await review.locator(".proto-file-proof").innerText(),/\.proto/);
           assert.equal(await steps.count(),3);
           await review.locator("button").click();
           await page.locator("aside h2").filter({hasText:"BooksService.list"}).waitFor();
@@ -50,10 +53,20 @@ export async function checkCrossStack(browser) {
           assert.equal(await steps.last().getAttribute("aria-current"),"step");
         }
         await page.goto(url+"?lang="+lang+"#tab=map&mode=calls");
-        await page.locator(".call-list input").first().fill("books_grpc_url");
+        if(external) {
+          await page.locator(".call-list select").last().selectOption("unresolved");
+          const group=page.locator(".review-groups button").filter({hasText:"BOOKS_GRPC_URL"});
+          await group.click();
+          assert.equal(await page.locator(".call-list input").first().inputValue(),"BOOKS_GRPC_URL");
+        } else await page.locator(".call-list input").first().fill("books_grpc_url");
         await page.locator(".call-list .lib-row").click();
         const address=page.locator(".lib-facts .address-source").filter({hasText:"BOOKS_GRPC_URL"});
         await address.waitFor();
+        if(external){
+          const proof=page.locator(".lib-facts .deployment-proof");
+          assert.match(await proof.innerText(),/app\/deploy\/values.yaml.*L2/);
+          assert.ok(await proof.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+        }
         const text=await address.innerText();
         assert.ok(text.includes(lang==="ru"?"Где настроен клиент gRPC":"gRPC client configuration"));
         assert.match(text,/apps\/web\/src\/main.ts.*L[0-9]+/);

@@ -126,7 +126,11 @@ program.command("scan")
       if(grpc.length) {
         const counts=new Map<string,number>();
         for(const link of grpc) {
-          const reason=link.reason==="unverified_rpc_address" ? (russian?"проверить адрес сервера":"verify server address") :
+          const state=link.review?.deployment?.state;
+          const reason=state==="no_source" ? (russian?"в проекте получателя нет исходников":"no receiver sources in scan") :
+            state==="outside" ? (russian?"нет проекта с таким именем":"no project matches the service name") :
+            state==="missing_method" ? (russian?"метод не найден в этой ревизии":"method absent from scanned revision") :
+            link.reason==="unverified_rpc_address" ? (russian?"проверить адрес сервера":"verify server address") :
             link.reason==="shared_sender" ? (russian?"несколько отправителей":"multiple senders") :
             link.reason==="unknown_sender" ? (russian?"неизвестен отправитель":"unknown sender") :
             link.review && !link.review.possibleEntries.length ? (russian?"нет совпадений в коде сервера":"no matching server code") :

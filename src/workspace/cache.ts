@@ -9,7 +9,7 @@ import type {ClientSchemas} from "./installed.js";
 const digest=(value:unknown)=>createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
 // Changes to workspace resolution rules must invalidate old matches even when every local graph is reusable.
-const format=19;
+const format=21;
 
 export async function previousSnapshot(output:string,root:string,id:string) {
   try {

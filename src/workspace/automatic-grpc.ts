@@ -113,7 +113,7 @@ export function automaticGrpc(builder:GraphBuilder, schemas:ClientSchemas, packa
   }
   // An external factory can be explored separately if both selected
   // projects install the same operation. It never establishes delivery.
-  const factories=new Map<string,{id:string;version:string}[]>();
+  const factories=new Map<string,{id:string;version:string;digest:unknown}[]>();
   for(const n of builder.nodes.values()){
     const rpc=n.metadata?.grpcFactory as {service:string;rpc:string}|undefined;
     if(!rpc || !n.sourceLocation)continue;
@@ -125,7 +125,7 @@ export function automaticGrpc(builder:GraphBuilder, schemas:ClientSchemas, packa
         if(op.metadata?.service!==rpc.service || op.metadata.rpc!==rpc.rpc)continue;
         const id=row.provider+"/"+op.label;
         const group=factories.get(id)??[];
-        group.push({id:n.id,version:local.version});
+        group.push({id:n.id,version:local.version,digest:op.metadata?.protoDigest});
         factories.set(id,group);
       }
     }
@@ -180,6 +180,13 @@ export function automaticGrpc(builder:GraphBuilder, schemas:ClientSchemas, packa
       if(group?.length){
         link.review.possibleEntries=[...new Set(group.map(n=>n.id))].sort();
         link.reason="unverified_rpc_address";
+        const client=entries[0].node.metadata?.protoDigest;
+        const files:NonNullable<typeof link.review.protoFiles>={};
+        for(const server of group){
+          if(client && server.digest && group.filter(f=>f.id===server.id).length===1)
+            files[server.id]=client===server.digest?"same":"different";
+        }
+        if(Object.keys(files).length)link.review.protoFiles=files;
         link.review.factories={client:entries[0].version,servers:Object.fromEntries(group.map(f=>[f.id,f.version]))};
       }
       return;

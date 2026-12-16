@@ -56,6 +56,8 @@ On the map, open a service call and inspect **What to check**. Verify the caller
 
 To find calls affected by a gRPC address change, open **Map → Service connections** and search for the key, for example `BOOKS_GRPC_URL`. Open a result and check **gRPC client configuration** for the application, file and line. If several apps use this client, check each deployment. The same key can point to different servers. Atlas reads the source expression without evaluating the factory or loading environment values.
 
+Choose **Unverified → Where to start** to group calls by client or setting. Open a group to see the calls affected. If Atlas finds a deployment setting, the card shows its location and, when available, the candidate project's revision. Check the selected branch if the receiver has no source files or the method is missing. Atlas compares the installed `.proto` files for possible grpc-js receivers. Check imported schemas and the runtime address separately.
+
 Save the reports in separate directories. Run `atlas workspace compare .atlas .atlas/review` with your own output paths to inspect new, removed and changed service links. Check whether the scans included the same projects before attributing a difference to the binding.
 
 ### Which address did the client build?

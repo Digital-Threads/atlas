@@ -1,3 +1,4 @@
+import {deploymentTitle,ReviewGroups} from "./review-evidence";
 import { msg, locale } from "./i18n";
 import { callSite, serviceTitle, involvesProject } from "./topology";
 import { RequestPreview } from "./request-preview";
@@ -137,7 +138,7 @@ function reviewGroup(link:WorkspaceLink):keyof typeof reviewLabels | undefined {
 }
 function callStatus(link:WorkspaceLink) {
   const group=reviewGroup(link);
-  return group ? reviewLabels[group] : link.automatic?msg("Найдено автоматически по коду"):statuses[link.status];
+  return deploymentTitle(link) || (group ? reviewLabels[group] : link.automatic?msg("Найдено автоматически по коду"):statuses[link.status]);
 }
 
 export function CallList({workspace,page,move}:{workspace:WorkspaceSnapshot;page:Page;move:Move}) {
@@ -152,7 +153,7 @@ export function CallList({workspace,page,move}:{workspace:WorkspaceSnapshot;page
   }
   const matches=scope.filter(l=>(!page.status || (page.status==="automatic"?!!l.automatic:
     page.status===l.status || page.status===reviewGroup(l))) &&
-    (!term || [serviceTitle(l),l.caller,l.operation,l.client,l.site.file,l.server?.file,l.channel?.group,l.grpcClients?.flatMap(c=>[c.file,...c.variables]).join(" ")]
+    (!term || [serviceTitle(l),l.caller,l.operation,l.client,l.site.file,l.server?.file,l.channel?.group,l.review?.deployment?.project,l.configuration?.variable,l.grpcClients?.flatMap(c=>[c.file,...c.variables]).join(" ")]
       .some(label=>label?.toLowerCase().includes(term))));
   const max=Math.max(30,Number(page.at)||0);
   return <section className="call-list lib-content">
@@ -175,6 +176,7 @@ export function CallList({workspace,page,move}:{workspace:WorkspaceSnapshot;page
         </optgroup>}
       </Select>
     </div>
+    {!term && page.status==="unresolved" && <ReviewGroups links={matches} select={match=>move({...page,at:undefined,match})}/>}
     <p role="status">{msg("Найдено")} · {matches.length} {msg("из")} {scope.length}</p>
     {matches.slice(0,max).map(link=><Button className="lib-row" key={link.id} onClick={()=>move({
       tab:"map",mode:"links",pick:link.id,project:page.project??link.source})}>

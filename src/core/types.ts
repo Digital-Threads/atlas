@@ -141,6 +141,12 @@ export interface WorkspaceLink {
   };
   review?: {
     from:string[]; configured:string[]; possibleEntries:string[]; importHint?:string;
+    deployment?:{
+      variable:string;sites:SourceLocation[];project?:string;commit?:string;
+      state:"outside"|"no_source"|"missing_method"|"candidate"|"uncertain";
+      collection?:WorkspaceLink["collection"];
+    };
+    protoFiles?:Record<string,"same"|"different">;
     factories?:{client:string;servers:Record<string,string>};
     suffix?:string; dynamic?:boolean; operation?:string;
   };
