@@ -197,3 +197,157 @@ test("a shared gRPC caller needs a unique application reachable through local ca
   assert.deepEqual(many.review.from,["app/mobile","app/web"]);
   assert.equal(many.handler,undefined);
 });
+
+test("shared gRPC clients preserve both senders and require equivalent registrations for each",async()=>{
+  const root=await cross();
+  const app=resolve(root,"app");
+  const pkg=await readFile(resolve(app,"package.json"));
+  const url="address(process.env.BOOKS_HOST, process.env.BOOKS_PORT)";
+  const registration=`Rpc.register({clients:[
+    {name:"books.v1",transport:Protocol.GRPC,options:{package:["books.v1"],url:${url}}}
+  ]})`;
+  const front=(name,imports=registration)=>`
+    import {Controller, Get, Module} from "@nestjs/common";
+    import {ClientsModule as Rpc, Transport as Protocol} from "@nestjs/microservices";
+    import {NestFactory} from "@nestjs/core";
+    import {SharedClient} from "../../../libs/client";
+    function address(host:string,port:string){return host+":"+port}
+    @Controller("books") class ${name}Controller {
+      constructor(private shared:SharedClient){}
+      @Get() home(){return this.shared
+        /* formatters split the receiver and method */ .list().pipe(map(x=>x))}
+    }
+    @Module({controllers:[${name}Controller],imports:[${imports}]}) class ${name}Module {}
+    async function boot(){await NestFactory.create(${name}Module)}`;
+  await writeSources(app,{
+    "package.json":pkg,
+    "libs/client.ts":`
+      import {Inject,Injectable} from "@nestjs/common";
+      import {BOOKS_SERVICE_NAME} from "@sdk/books";
+      @Injectable() export class SharedClient {
+        constructor(@Inject("books.v1") private client:ClientGrpc){}
+        list(){const books=this.client
+          .getService(BOOKS_SERVICE_NAME);return books.list({})}
+      }`,
+    "apps/web/src/main.ts":'import * as process from "node:process";\n'+front("Web"),
+    "apps/mobile/src/main.ts":front("Mobile"),
+  });
+  const graph=(await discover(root)).graph;
+  const [link]=graph.workspace.links;
+  assert.equal(link.status,"linked");
+  assert.deepEqual(link.applications,{fromApps:["mobile","web"],to:"library"});
+  assert.deepEqual(link.grpcClients.map(c=>[c.app,c.variables,c.file]),["mobile","web"].map(app=>[app,["BOOKS_HOST","BOOKS_PORT"],"app/apps/"+app+"/src/main.ts"]));
+  const index=buildRequestIndex(graph);
+  assert.equal(index.routes.length,2);
+  for (const route of index.routes) {
+    const flow=requestFlow(index,route.id);
+    assert.equal(flow.steps.at(-1).target,link.handler);
+    assert.equal(flow.steps.filter(s=>s.remote).length,1);
+  }
+  const mobile=resolve(app,"apps/mobile/src/main.ts");
+  for(const modified of [
+    front("Mobile",registration.replace("BOOKS_HOST","ANOTHER_HOST")),
+    front("Mobile",registration.replace('["books.v1"]','["another.v1"]')),
+    front("Mobile",registration.replace(url,'"private.invalid:"+process.env.BOOKS_HOST+process.env.BOOKS_PORT')),
+    front("Mobile",registration+","+registration),
+    front("Mobile","...(enabled?["+registration+"]:[])"),
+    front("Mobile").replace("@nestjs/microservices","other-library"),
+    'const process={env:{}};'+front("Mobile"),
+    'import * as process from "unrelated";'+front("Mobile"),
+    front("Mobile").replace('host+":"+port','host+".private.invalid:"+port'),
+  ]){
+    await writeFile(mobile,modified);
+    const [unresolved]=(await discover(root)).graph.workspace.links;
+    assert.equal(unresolved.status,"unresolved");
+    assert.equal(unresolved.reason,"shared_sender");
+    assert.equal(unresolved.handler,undefined);
+    assert.doesNotMatch(JSON.stringify(unresolved),/private\.invalid/);
+  }
+});
+
+test("formatting keeps local service calls and ORM evidence without flattening dynamic receivers",async()=>{
+  const {graph}=await scanSource({"src/main.ts":`
+    @Controller("search") class Api {
+      constructor(private service:BookService){}
+      @Get() route(){return this
+        .service
+        .run()}
+      @Get("unrelated") unrelated(){this.service["run"]();this.factory().run()}
+    }
+    @Injectable() class BookService {
+      constructor(private prisma:PrismaService){}
+      run(){return this /* keep this site */
+        .prisma.book
+        .findMany()}
+    }
+  `});
+  const index=buildRequestIndex(graph);
+  const route=index.routes.find(r=>r.label==="GET /search");
+  const flow=requestFlow(index,route.id);
+  assert.ok(flow.steps.some(s=>s.label==="BookService.run"));
+  assert.equal(flow.steps.at(-1).kind,"read");
+  const other=index.routes.find(r=>r.label.endsWith("/unrelated"));
+  assert.ok(!requestFlow(index,other.id).steps.some(s=>s.label==="BookService.run"));
+});
+
+test("class-based gRPC registrations expose only address keys and never select a handler",async()=>{
+  const root=await cross();
+  const dir=resolve(root,"app/apps/web/src");
+  const client=`
+    import {CreateGrpcClient} from "@demo/nest-grpc";
+    export class CatalogGrpcClient extends CreateGrpcClient<CatalogService>("Catalog") {}`;
+  const main=`
+    import {Controller,Get,Module} from "@nestjs/common";
+    import {NestFactory} from "@nestjs/core";
+    import {GrpcModule as Clients} from "@demo/nest-grpc";
+    import {CatalogGrpcClient} from "./catalog";
+    import {CatalogGrpcClient as Other} from "./other";
+    const registration=Clients.register({
+      url:process.env.CATALOG_URL,
+      ...(enabled && {auth:process.env.PRIVATE_SETTING}),
+      Client:CatalogGrpcClient,
+    });
+    @Controller("items") class WebController {
+      constructor(private readonly client:CatalogGrpcClient){}
+      @Get() home(){return this.client.list({})}
+    }
+    @Module({controllers:[WebController],imports:[
+      registration,Clients.register({Client:Other,url:process.env.UNRELATED_URL})
+    ]}) class WebModule {}
+    async function boot(){await NestFactory.create(WebModule)}`;
+  await writeSources(dir,{"catalog.ts":client,"other.ts":client});
+  const check=async(source,variable)=>{
+    await writeFile(resolve(dir,"main.ts"),source);
+    const [link]=(await discover(root)).graph.workspace.links;
+    assert.equal(link.status,"unresolved");
+    assert.equal(link.handler,undefined);
+    assert.deepEqual(link.grpcClients?.map(c=>[c.app,c.file,c.variables]),
+      variable?[["web","app/apps/web/src/main.ts",[variable]]]:undefined);
+    assert.doesNotMatch(JSON.stringify(link),/PRIVATE_SETTING|UNRELATED_URL|invalid\.example/);
+  };
+  await check(main,"CATALOG_URL");
+  const asyncClient=main.replace("Clients.register({","Clients.registerAsync({")
+    .replace("url:process.env.CATALOG_URL",`useFactory:(settings:ApplicationConfigService)=>({
+      url:settings.get("CATALOG_RPC_URL"),auth:settings.get("PRIVATE_SETTING")
+    })`);
+  await check(asyncClient,"CATALOG_RPC_URL");
+  await check(asyncClient,"CATALOG_RPC_URL");
+  await check(main.replace("auth:process.env.PRIVATE_SETTING",'url:"invalid.example"'));
+  await check(main.replace("auth:process.env.PRIVATE_SETTING","Client:Other"));
+  await check(main.replace("@demo/nest-grpc","@another/nest-grpc"));
+  await check(main.replace("enabled && {auth:process.env.PRIVATE_SETTING}","unknownOptions"));
+});
+
+test("a conflicting Nest gRPC client registration prevents even a unique automatic match",async()=>{
+  const root=await cross();
+  const file=resolve(root,"app/apps/web/src/main.ts");
+  const initial=await readFile(file,"utf8");
+  const registration='ClientsModule.register([{name:"books.v1",transport:Transport.GRPC,options:{package:"books.v1",url:process.env.BOOKS_ENDPOINT}}])';
+  for(const entry of [registration.replace('package:"books.v1"','package:"unrelated"'),registration+","+registration]){
+    await writeFile(file,'import {ClientsModule,Transport} from "@nestjs/microservices";'+
+      initial.replace('@Module({controllers:',"@Module({imports:["+entry+"],controllers:"));
+    const [link]=(await discover(root)).graph.workspace.links;
+    assert.equal(link.reason,"client_registration_conflict");
+    assert.equal(link.handler,undefined);
+  }
+});

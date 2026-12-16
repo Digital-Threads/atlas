@@ -1,4 +1,4 @@
-import { automaticGrpc } from "./automatic-grpc.js";
+import { automaticGrpc, indexGrpcClients } from "./automatic-grpc.js";
 import type { GrpcConstant, GraphEdge, GraphNode, SourceLocation, WorkspaceLink, WorkspaceSnapshot } from "../core/types.js";
 import type { GraphBuilder } from "../core/graph.js";
 import type { WorkspaceCache } from "./cache.js";
@@ -6,7 +6,7 @@ import type { ClientSchemas } from "./installed.js";
 import type { WorkspaceCheck } from "./check.js";
 
 type Target = { client: string } & (
-  { protocol: "grpc"; service: string; rpc: string; unknownService?: boolean; importHint?:{module:string;name:string} } |
+  { protocol: "grpc"; factory?:string; service: string; rpc: string; unknownService?: boolean; importHint?:{module:string;name:string} } |
   { protocol: "http"; verb: string; path: string; dynamic?: boolean; configuredRoot?:boolean; graphql?: { type?:string; field?:string } }
 );
 
@@ -57,7 +57,8 @@ function routeMatches(template: unknown, path: string) {
 // A shared name alone is insufficient. Explicit bindings have precedence.
 // Discovery can additionally establish a local, inferred gRPC path.
 export function resolveLinks(builder: GraphBuilder, check: WorkspaceCheck, locks: Map<string, Record<string, { version?: string }>>, packages: WorkspaceSnapshot["packages"], schemas: ClientSchemas, cache:WorkspaceCache, discovery=false) {
-  const automatic=discovery ? automaticGrpc(builder,schemas,packages,grpcNameMatches) : undefined;
+  const clientsByApp=indexGrpcClients(builder);
+  const automatic=discovery ? automaticGrpc(builder,schemas,packages,grpcNameMatches,clientsByApp) : undefined;
   const links: WorkspaceLink[] = [];
   const members = new Map(check.projects.map(p => [p.id, p]));
   const nodes = [...builder.nodes.values()];
@@ -314,8 +315,11 @@ export function resolveLinks(builder: GraphBuilder, check: WorkspaceCheck, locks
         dynamic:target.protocol==="http" && target.dynamic && !target.configuredRoot || undefined,
         suffix:target.protocol==="http" && link.configuration && !target.dynamic ? target.path :
           target.protocol==="http" && target.configuredRoot ? "" : undefined};
-      if(target.protocol==="grpc" && hint && link.status==="unresolved" && !configured.length && !owner.grpcDeclarations?.length)
-        automatic?.(link,hint,target.rpc,from,possible,wire=>grpcNameMatches(wire,target.rpc,true));
+      if(target.protocol==="grpc"){
+        clientsByApp(link,from.map(id=>id.slice(link.source.length+1)),target.factory);
+        if(hint && !target.factory && link.status==="unresolved" && !configured.length && !owner.grpcDeclarations?.length)
+          automatic?.(link,hint,target.rpc,from,possible,wire=>grpcNameMatches(wire,target.rpc,true));
+      }
     }
     links.push(link);
     edge.metadata = { ...edge.metadata, workspaceLink: link };

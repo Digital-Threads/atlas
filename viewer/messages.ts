@@ -1,5 +1,8 @@
 // The Russian source copy doubles as the type-checked message key.
 export const english = {
+  "Проверьте регистрацию клиента gRPC. Найдено несколько настроек или пакет клиента отличается от пакета сервера.": "Check the gRPC client registration. There are multiple configurations or the client and server packages differ.",
+  "Где настроен клиент gRPC": "gRPC client configuration",
+  "Все отправители регистрируют один пакет и используют одинаковые ключи. Адреса в окружениях могут отличаться.": "All senders register the same package and use the same keys. Runtime addresses can differ across environments.",
   "gRPC · проверить адрес сервера": "gRPC · verify server address",
   "gRPC · неизвестен отправитель": "gRPC · unknown sender",
   "gRPC · несколько отправителей": "gRPC · multiple senders",
@@ -477,7 +480,7 @@ export const english = {
   "/ Требуют проверки ·": "/ Needs review ·",
   "Для части клиентов не указан сервис в atlas.workspace.yaml. Путь заканчивается на границе сервиса.": "Some clients have no service binding in atlas.workspace.yaml. The path ends at the service boundary.",
   "Выберите связь, чтобы проверить, где заканчивается путь.": "Select a connection to see where the path ends.",
-  "Метод, клиент или файл": "Method, client or file",
+  "Метод, файл, клиент или переменная": "Method, file, client or variable",
   "Поиск связи": "Search connections",
   "Статус связи": "Connection status",
   "Все статусы": "All statuses",

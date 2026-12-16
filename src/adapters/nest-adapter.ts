@@ -1,3 +1,5 @@
+import { grpcClientRegistrations } from "./grpc-clients.js";
+import { memberExpression } from "./member-expression.js";
 import { sourcePreview } from "./source-preview.js";
 import { integrationReader } from "./integration-sites.js";
 import { dataFields } from "./data-fields.js";
@@ -57,6 +59,7 @@ interface DrizzleTableInfo {
 }
 
 interface ClassInfo {
+  grpcClients?: ReturnType<typeof grpcClientRegistrations>;
   name: string;
   id: string;
   type: GraphNodeType;
@@ -256,6 +259,12 @@ export class NestAdapter implements ArchitectureAdapter {
       }
     }
     classes.scopes = moduleScopes(applications, edges, bootstrapRoots, implementations);
+    for (const owner of modules.values()) {
+      const entries=owner.grpcClients;
+      const owners=classes.scopes.applications.get(owner.id);
+      if(!entries?.length || !owners?.length)continue;
+      nodes.get(owner.id)!.metadata!.grpcClients=owners.flatMap(a=>entries.map(c=>({...c,app:a.bindingName??a.name})));
+    }
     for (const [token,kind] of globalTokens) {
       for (const binding of classes.providerBindings.get(token) ?? []) {
         for (const app of classes.scopes.applications.get(binding.moduleId) ?? []) {
@@ -618,6 +627,10 @@ function parseModule(info:ClassInfo, classes:ClassRegistry, addNode:NodeAdder, a
         }
         continue;
       }
+      if(propertyName==="imports"){
+        const clients=grpcClientRegistrations(element,classes.fileNames);
+        if(clients.length)(info.grpcClients??=[]).push(...clients);
+      }
       const origin=classes.fileNames.get(element.getSourceFile()) ?? info.file;
       if (propertyName === "imports" && Node.isCallExpression(element) && element.getExpression().getText().endsWith("SequelizeModule.forFeature")) {
         const models = element.getArguments()[0];
@@ -888,7 +901,7 @@ function parseMethodRelations(
 
   const remotes = grpcCalls(method, info.injectionTokens, classes.fileNames,classes.serviceNames);
   for (const call of method.getBody()?.getDescendantsOfKind(SyntaxKind.CallExpression) ?? []) {
-    const expression = call.getExpression().getText();
+    const expression = memberExpression(call.getExpression());
     const remote = remotes.get(call);
     if (remote) {
       const label = remote.service + "." + remote.rpc;
@@ -1763,7 +1776,7 @@ function parseCqrsHandler(info: ClassInfo, addNode: NodeAdder, addEdge: EdgeAdde
 
 function parseCqrsCalls(info: ClassInfo, method: MethodDeclaration, methodId: string, addNode: NodeAdder, addEdge: EdgeAdder) {
   for (const call of method.getDescendantsOfKind(SyntaxKind.CallExpression)) {
-    const match = call.getExpression().getText().match(/^this\.([A-Za-z_$][\w$]*)\.(execute|publish|publishAll)$/);
+    const match = memberExpression(call.getExpression()).match(/^this\.([A-Za-z_$][\w$]*)\.(execute|publish|publishAll)$/);
     if (!match) continue;
     const [, property, operation] = match;
     const typeName = info.constructorTypes.get(property) ?? "";
@@ -1878,7 +1891,7 @@ function parseAsyncProducerCall(
   addEdge: EdgeAdder,
   files:ClassRegistry["fileNames"],
 ): boolean {
-  const expression = call.getExpression().getText();
+  const expression = memberExpression(call.getExpression());
   const messageCall = expression.match(/^this\.([A-Za-z_$][\w$]*)\.(emit|emitAsync|send|publish|sendBatch)$/);
   if (messageCall) {
     const [, property, operation] = messageCall;
@@ -2425,7 +2438,7 @@ function outboxWrites(method:MethodDeclaration,file:string) {
   if (!/outbox/i.test(method.getText())) return;
   const writes=[];
   for (const call of method.getDescendantsOfKind(SyntaxKind.CallExpression)) {
-    const store=call.getExpression().getText().match(/^this\.((?:\w+\.)?\w*outbox\w*)\.(?:save|insert|create)$/i)?.[1];
+    const store=memberExpression(call.getExpression()).match(/^this\.((?:\w+\.)?\w*outbox\w*)\.(?:save|insert|create)$/i)?.[1];
     if (!store) continue;
     let object=call.getArguments()[0];
     if (!Node.isObjectLiteralExpression(object)) continue;

@@ -1,5 +1,5 @@
 import type { GraphBuilder } from "../core/graph.js";
-import type { GraphNode, WorkspaceLink, WorkspaceSnapshot } from "../core/types.js";
+import type { GrpcClientRegistration, GraphNode, WorkspaceLink, WorkspaceSnapshot } from "../core/types.js";
 import type { ClientSchemas } from "./installed.js";
 
 type Hint={module:string;name:string};
@@ -9,11 +9,32 @@ const token=(service:string)=>service.replace(/([A-Z])([A-Z][a-z])/g,"$1_$2")
   .replace(/([a-z0-9])([A-Z])/g,"$1_$2").toUpperCase()+"_NAME";
 const key=(project:string,namespace:string,name:string)=>JSON.stringify([project,namespace,name]);
 
+export function indexGrpcClients(builder:GraphBuilder) {
+  const registrations=new Map<string,GrpcClientRegistration[]>();
+  for(const n of builder.nodes.values()){
+    const records=n.metadata?.grpcClients;
+    const project=n.metadata?.projectId;
+    if(n.type!=="module" || typeof project!=="string" || !Array.isArray(records))continue;
+    for(const record of records as GrpcClientRegistration[]){
+      const k=key(project,record.app,record.factory?"class:"+record.factory:"token:"+record.client);
+      const rows=registrations.get(k)??[];
+      rows.push({...record,file:project+"/"+record.file});
+      registrations.set(k,rows);
+    }
+  }
+  return (link:WorkspaceLink,apps:string[],factory?:string)=>{
+    const id=factory?"class:"+factory:"token:"+link.client;
+    const rows=apps.map(app=>registrations.get(key(link.source,app,id))??[]);
+    if(rows.some(group=>group.length))link.grpcClients=rows.flat();
+    return rows;
+  };
+}
+
 // Discovery only. A matching name is insufficient. Require an imported token,
 // a local installed contract and one owner listening on the caller's package.
 // Manual rules and explicit workspaces are resolved separately.
 export function automaticGrpc(builder:GraphBuilder, schemas:ClientSchemas, packages:WorkspaceSnapshot["packages"],
-  match:(wire:string,method:string,generated:boolean)=>boolean) {
+  match:(wire:string,method:string,generated:boolean)=>boolean, clients:ReturnType<typeof indexGrpcClients>) {
   const byToken=new Map<string,Operation[]>();
   // Build the index before adding any service links. A resolved RPC must
   // never become evidence for another client's owning application.
@@ -113,18 +134,36 @@ export function automaticGrpc(builder:GraphBuilder, schemas:ClientSchemas, packa
     const entries=byToken.get(key(link.source,link.client,ref.name))?.filter(op=>matches(String(op.node.metadata?.rpc)))??[];
     if(entries.length!==1)return;
     let senderEvidence:NonNullable<WorkspaceLink["automatic"]>["senderEvidence"];
-    if(!from.length && link.review){
-      const {applications,incomplete}=sourceApplications(link);
-      from=[...applications.keys()].sort();
+    const sources=!from.length && link.review ? sourceApplications(link) : undefined;
+    if(sources && link.review){
+      from=[...sources.applications.keys()].sort();
       link.review.from=from;
-      if(incomplete || from.length!==1){
-        link.reason=from.length>1?"shared_sender":"unknown_sender";
+    }
+    const apps=from.map(id=>id.slice(link.source.length+1));
+    const rows=clients(link,apps);
+    const evidence=link.grpcClients??[];
+    if(sources?.incomplete || !from.length){
+      link.reason=from.length>1?"shared_sender":"unknown_sender";
+      return;
+    }
+    if(from.length>1){
+      // Multiple clients can share an inferred local handler only when
+      // every sender registers this exact package once and refers to the
+      // same address keys. Runtime values may still vary per application.
+      const reference=evidence[0]?.variables;
+      if(!reference?.length || !evidence[0].addressShape || rows.some(group=>group.length!==1 ||
+          group[0].addressShape!==evidence[0].addressShape || !group[0].packages.includes(link.client) ||
+          JSON.stringify(group[0].variables)!==JSON.stringify(reference))){
+        link.reason="shared_sender";
         return;
       }
-      const origin=applications.get(from[0])!;
+    } else if(evidence.length>1 || (evidence[0]?.packages.length && !evidence[0].packages.includes(link.client))){
+      link.reason="client_registration_conflict";
+      return;
+    } else if(sources) {
+      const origin=sources.applications.get(from[0])!;
       senderEvidence={...origin.sourceLocation!,label:origin.label};
     }
-    if(from.length!==1)return;
     const operation=entries[0].node.metadata!;
     // An explicit @GrpcMethod may use a string constant instead of importing
     // the client token. Include it in collision checks before selecting anyone.
@@ -182,7 +221,7 @@ export function automaticGrpc(builder:GraphBuilder, schemas:ClientSchemas, packa
     link.contract={id,...node.sourceLocation!,installed:locked,packageVersion:version,client:{...node.sourceLocation!,version},comparison:"unknown"};
     link.operation=node.label;
     link.automatic={module:ref.module,token:ref.name,method:rpc,senderEvidence,otherDeclarations,decorator:direct.includes(handler)||undefined,listener:{file:link.source+"/"+listener.file,startLine:listener.line}};
-    link.applications={from:from[0].slice(link.source.length+1),to:listener.app};
+    link.applications=apps.length>1 ? {fromApps:apps,to:listener.app} : {from:apps[0],to:listener.app};
     link.destination=link.source;
     link.status="linked";
     link.handler=handler.id;

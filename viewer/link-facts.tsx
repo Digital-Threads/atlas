@@ -23,6 +23,14 @@ export function AddressSource({link,open}:{link:WorkspaceLink;open:(line:number)
       </small>)}
       <small>{msg("Приложение сервера")} · {link.automatic.listener.file} · L{link.automatic.listener.startLine}</small>
     </section>}
+    {!!link.grpcClients?.length && <section className="address-source">
+      <span><Icon name="config" size={16}/>{msg("Где настроен клиент gRPC")}</span>
+      {link.grpcClients.map((client,i)=><div key={i}>
+        <b>{client.app}</b>{client.variables.length>0 && <> · <code>{client.variables.join(", ")}</code></>}
+        <small>{client.file} · L{client.startLine}</small>
+      </div>)}
+      {link.applications?.fromApps && <small>{msg("Все отправители регистрируют один пакет и используют одинаковые ключи. Адреса в окружениях могут отличаться.")}</small>}
+    </section>}
     {review && !link.addressConflict && <section className="review-binding">
       <span><Icon name="search" size={16}/>{msg("Что проверить")}</span>
       <code>{link.operation} · {link.client}</code>

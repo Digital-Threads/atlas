@@ -673,16 +673,23 @@ your workspace includes multiple copies of the same application.
   imported ts-rest clients and shows the operation and contract source.
   When a development link points to a selected checkout, compare its
   version with the requested package version before relying on the path.
-- In **Map → Service links**, filter for automatic matches. For a NestJS
+- In **Map → Service connections**, filter for automatic matches. For a NestJS
   unary gRPC call, discovery checks the client token, installed contract,
   owning application, server package and a unique local handler. The server
   may use a generated decorator or an explicit `@GrpcMethod`. For shared
-  clients Atlas follows local calls back to the sending application. An
-  extra declaration without visible module registration is listed beside
-  the registered handler. Multiple or conditional registrations stay open
-  for review. Filter service links by the reason a call needs review. This is a static path. Verify the
-  actual server address in your environment. Explicit workspace bindings
-  take precedence.
+  clients Atlas follows local calls back to the sending applications.
+  When several applications use the same client, each must register the
+  package once through `ClientsModule.register` with matching address keys
+  and the same supported URL expression. The result lists every sender.
+  Competing or conditional handlers still require review. Explicit
+  workspace bindings take precedence.
+- Search **Service connections** for a key such as `BOOKS_GRPC_URL`.
+  **gRPC client configuration** shows the application, source file and
+  line. Atlas recognizes direct environment keys and selected class-based
+  `GrpcModule.register` and `registerAsync` clients. It inspects the URL
+  expression without running the factory or reading environment values.
+  Verify the actual server address in each environment before relying on
+  a static match.
 - An independently registered grpc-js handler factory can be inspected
   when both packages declare the operation. Open it separately and compare
   versions. Atlas does not infer a delivery edge from an operation name.

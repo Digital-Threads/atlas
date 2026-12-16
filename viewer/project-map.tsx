@@ -152,7 +152,7 @@ export function CallList({workspace,page,move}:{workspace:WorkspaceSnapshot;page
   }
   const matches=scope.filter(l=>(!page.status || (page.status==="automatic"?!!l.automatic:
     page.status===l.status || page.status===reviewGroup(l))) &&
-    (!term || [serviceTitle(l),l.caller,l.operation,l.client,l.site.file,l.server?.file,l.channel?.group]
+    (!term || [serviceTitle(l),l.caller,l.operation,l.client,l.site.file,l.server?.file,l.channel?.group,l.grpcClients?.flatMap(c=>[c.file,...c.variables]).join(" ")]
       .some(label=>label?.toLowerCase().includes(term))));
   const max=Math.max(30,Number(page.at)||0);
   return <section className="call-list lib-content">
@@ -160,7 +160,7 @@ export function CallList({workspace,page,move}:{workspace:WorkspaceSnapshot;page
     <h2>{msg("Связи сервисов")} · {page.project || msg("Все проекты")}</h2>
     <p>{workspace.environment} · {workspace.localRules?".atlas/links.json":workspace.discovered===undefined?"atlas.workspace.yaml":msg("Без локальных правил")}</p>
     <div className="call-filters">
-      <SearchField input={input} label={msg("Поиск связи")} placeholder={msg("Метод, клиент или файл")} value={page.match??""}
+      <SearchField input={input} label={msg("Поиск связи")} placeholder={msg("Метод, файл, клиент или переменная")} value={page.match??""}
         change={match=>move({...page,at:undefined,match},!!page.match)}/>
       <Select label={msg("Проект")} value={page.project??""} onChange={e=>move({...page,project:e.target.value,status:undefined,at:undefined})}>
         <option value="">{msg("Все проекты")}</option>

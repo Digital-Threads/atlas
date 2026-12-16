@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile, writeFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { resolve } from "node:path";
 import { cross, discover, installFactoryFixture } from "./fixtures/cross-stack.mjs";
@@ -6,6 +7,11 @@ import { buildRequestIndex } from "../dist/index.js";
 
 export async function checkCrossStack(browser) {
   const root=await cross();
+  const web=resolve(root,"app/apps/web/src/main.ts");
+  const source=await readFile(web,"utf8");
+  const registration='ClientsModule.register([{name:"books.v1",transport:Transport.GRPC,options:{package:"books.v1",url:process.env.BOOKS_GRPC_URL}}])';
+  await writeFile(web,'import {ClientsModule,Transport} from "@nestjs/microservices";'+
+    source.replace('@Module({controllers:',"@Module({imports:["+registration+"],controllers:"));
   for(const external of [false,true]){
     if(external)await installFactoryFixture(root);
     const {graph,outputPath}=await discover(root);
@@ -43,6 +49,15 @@ export async function checkCrossStack(browser) {
           await proof.waitFor({state:"attached"});
           assert.equal(await steps.last().getAttribute("aria-current"),"step");
         }
+        await page.goto(url+"?lang="+lang+"#tab=map&mode=calls");
+        await page.locator(".call-list input").first().fill("books_grpc_url");
+        await page.locator(".call-list .lib-row").click();
+        const address=page.locator(".lib-facts .address-source").filter({hasText:"BOOKS_GRPC_URL"});
+        await address.waitFor();
+        const text=await address.innerText();
+        assert.ok(text.includes(lang==="ru"?"Где настроен клиент gRPC":"gRPC client configuration"));
+        assert.match(text,/apps\/web\/src\/main.ts.*L[0-9]+/);
+        assert.ok(await address.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
         assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);
         assert.deepEqual(errors,[]);
       } finally {await page.close();}

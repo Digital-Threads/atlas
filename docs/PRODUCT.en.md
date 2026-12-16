@@ -54,6 +54,8 @@ In **Overview**, expand **Kafka publish sites** to open a call in the source. On
 
 On the map, open a service call and inspect **What to check**. Verify the caller, client key, address suffix and matching operations. A matching operation is a hint until the receiver is verified. Check the environment and use `target` for a local service or `external` for an outside API.
 
+To find calls affected by a gRPC address change, open **Map → Service connections** and search for the key, for example `BOOKS_GRPC_URL`. Open a result and check **gRPC client configuration** for the application, file and line. If several apps use this client, check each deployment. The same key can point to different servers. Atlas reads the source expression without evaluating the factory or loading environment values.
+
 Save the reports in separate directories. Run `atlas workspace compare .atlas .atlas/review` with your own output paths to inspect new, removed and changed service links. Check whether the scans included the same projects before attributing a difference to the binding.
 
 ### Which address did the client build?
