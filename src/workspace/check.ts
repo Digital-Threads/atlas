@@ -58,6 +58,7 @@ interface Member {
   grpcConstants?: GrpcConstant[];
   id: string;
   root: string;
+  selectedRoot?: string;
   optional: boolean;
   role?: string;
   available: boolean;

@@ -53,7 +53,7 @@ export async function linkPackages(builder: GraphBuilder, check: WorkspaceCheck,
       const actual=(operations.length || calls.length) && local ? await readContracts(provider,member.root,local.main,builder,local.read) : undefined;
       if (actual) row.fingerprint=actual.fingerprint;
       if(calls.length && candidates.length===1 && !conflict){
-        const linked=!local && await pointsToMember(check.projects.find(p=>p.id===consumer)!.root,pkg.name,member.root,excluded);
+        const linked=!local && await pointsToMember(check.projects.find(p=>p.id===consumer)!.root,pkg.name,member.root,excluded,member.selectedRoot);
         if(linked)row.fingerprint="member:"+member.id;
         const source=actual?.entry ? actual : linked || status==="match" ? loaded ??= await readContracts(provider,member.root,pkg.main,builder) : undefined;
         if(source?.entry)for(const {unit,site} of calls){

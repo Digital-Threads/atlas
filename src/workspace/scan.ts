@@ -37,7 +37,7 @@ export interface SelectionOptions extends Omit<ScanOptions, "projectPath"> {
   discovered:number;
   discovery?:WorkspaceSnapshot["discovery"];
 }
-type Options=WorkspaceOptions | SelectionOptions;
+type Options=WorkspaceOptions | (SelectionOptions & {selectedRoot?:string});
 
 async function checkSelection(options:Options) {
   if ("workspace" in options) return checkWorkspace(options.workspace,options.ignore);
@@ -52,6 +52,12 @@ async function checkSelection(options:Options) {
   if(check.projects.some((p,i)=>p.root!==resolve(root,options.projects[i].path) ||
     !relative(root,p.root) || relative(root,p.root).startsWith(".."))) {
     throw new Error("A selected directory moved outside the scan root or became a symlink. Repeat atlas scan.");
+  }
+  // Absolute development links may use the user's original spelling.
+  const selected=options.selectedRoot;
+  if (selected && selected!==root) {
+    if (await realpath(selected)!==root) throw new Error("Workspace changed during the scan. Run atlas scan again.");
+    check.projects.forEach((p,i)=>{p.selectedRoot=resolve(selected,options.projects[i].path);});
   }
   return check;
 }
@@ -88,7 +94,10 @@ export async function composeWorkspace(options: Options, scan: (opts: ScanOption
   // Windows can shorten TEMP to an 8.3 alias and macOS aliases /var.
   // Canonicalize only the selected root. Compare each member to its
   // original relative path so a substituted child symlink is still rejected.
-  if ("directory" in options) options={...options,directory:await realpath(resolve(options.directory))};
+  if ("directory" in options) {
+    const selectedRoot=resolve(options.directory);
+    options={...options,selectedRoot,directory:await realpath(selectedRoot)};
+  }
   const check = await checkSelection(options);
   if (check.status === "invalid" || !check.id || !check.environment) {
     throw new Error("Invalid workspace. " + check.issues.map(i => i.code + " " + i.detail).join(", "));

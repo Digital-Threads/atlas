@@ -1,6 +1,6 @@
 import type { Excluded } from "../scanner/exclusions.js";
 import { lstat, readFile, readlink } from "node:fs/promises";
-import { resolve } from "node:path";
+import { resolve, toNamespacedPath } from "node:path";
 import { GraphBuilder } from "../core/graph.js";
 import type { GraphNode } from "../core/types.js";
 import { parseProto } from "../adapters/proto.js";
@@ -68,7 +68,7 @@ export async function readClientSchemas(builder:GraphBuilder, check:WorkspaceChe
 
 // A linked development dependency may point at another selected member.
 // Compare the link text only. Source reads still use that member's file list.
-export async function pointsToMember(root:string,name:string,target:string,excluded:Excluded){
+export async function pointsToMember(root:string,name:string,target:string,excluded:Excluded,selectedRoot?:string){
   if(!/^(?:@[\w.-]+\/)?[\w-][\w.-]*$/.test(name))return false;
   const parts=["node_modules",...name.split("/")];
   if(excluded(parts.join("/")+"/package.json"))return false;
@@ -78,5 +78,9 @@ export async function pointsToMember(root:string,name:string,target:string,exclu
     if(!(await lstat(path).catch(()=>undefined))?.isDirectory())return false;
   }
   const link=await readlink(resolve(path,parts.at(-1)!)).catch(()=>undefined);
-  return !!link && resolve(path,link)===target;
+  if(!link)return false;
+  // Compare only known paths. Never resolve a package symlink via the filesystem.
+  const destination=toNamespacedPath(resolve(path,link));
+  return destination===toNamespacedPath(target) ||
+    (selectedRoot!==undefined && destination===toNamespacedPath(selectedRoot));
 }

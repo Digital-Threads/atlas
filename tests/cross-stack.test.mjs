@@ -72,7 +72,11 @@ test("Go paths preserve groups and direct calls, skip tests, comments, dynamic p
 });
 
 test("ts-rest client bindings use the selected checkout via an exact development link and preserve conflicting versions",async()=>{
-  const root=await mkdtemp(resolve(tmpdir(),"atlas-linked-contract-"));
+  const temp=await mkdtemp(resolve(tmpdir(),"atlas-linked-contract-"));
+  const root=resolve(temp,"alias");
+  const physical=resolve(temp,"workspace");
+  await mkdir(physical);
+  await symlink(physical,root,"junction");
   const source=resolve(root,"sdk");
   await writeSources(source,{"package.json":JSON.stringify({name:"@store/api",main:"index.ts",version:"2.0.0"}),
     "index.ts":'export const schema={catalog:{books:{method:"GET",path:"/books"}}};'});
