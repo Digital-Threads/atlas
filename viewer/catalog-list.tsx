@@ -170,15 +170,18 @@ export function Results({items,visit,selected,pins,project,saved,empty,summary,h
       const path=source(n);
       const why=hint?.(n);
       const origin=n.project ?? project;
+      const moduleResult=declaredModule(n) && !!origin;
       return <Button key={n.id} data-id={n.id} aria-pressed={n.id===selected}
         onClick={e=>{e.currentTarget.focus({preventScroll:true});visit(n);}}>
         {summary ? <Icon name="box" size={19}/> : <span className={"lib-type "+(n.severity ?? "")}>{n.severity ? severity[n.severity] : n.serviceReference ? msg("Ссылка на сервис") : n.type==="module" && !declaredModule(n) ? msg("Ссылка на модуль") : kinds[n.type] ?? n.type}</span>}
-        <span className="catalog-result">
+        <span className="catalog-result" data-module={moduleResult || undefined}>
           <strong>{n.type==="file" ? n.name || n.label : n.label}</strong>
+          {moduleResult && <span className="catalog-project">{origin}</span>}
           {n.grpc && <small>gRPC · {n.grpc.service}.{n.grpc.rpc}</small>}
           {summary && <small className="module-summary">{summary(n)}</small>}
-          <small>{origin && <span className="catalog-project">{origin}</span>}{" "}{path || (n.type==="folder" ? n.label : msg("Файл не указан"))}</small>
-          {why && <small className="match-reason">{why}</small>}
+          {moduleResult && hint && <small className="module-summary">{why || msg("Прямых точек входа не найдено")}</small>}
+          <small>{!moduleResult && origin && <span className="catalog-project">{origin}</span>}{" "}{path || (n.type==="folder" ? n.label : msg("Файл не указан"))}</small>
+          {!moduleResult && why && <small className="match-reason">{why}</small>}
         </span>
         {(pinned || saved) && <span className="catalog-mark"><Icon name={pinned?"star":"clock"} size={16}/>
           <span className="sr-only">{pinned?msg("В закладках"):msg("Недавний объект")}</span></span>}

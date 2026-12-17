@@ -175,7 +175,10 @@ test("named generated imports offer a local review path without connecting handl
   const index=buildRequestIndex(graph);
   assert.equal(index.reviewMethods[id].file,"gateway/src/receiver.ts");
   assert.ok(!requestFlow(index,"gateway::route:GET:/books").steps.some(s=>s.target===id));
-  assert.deepEqual(graph.workspace.links.find(l=>l.operation.endsWith(".erase")).review.possibleEntries,[]);
+  const missing=graph.workspace.links.find(l=>l.operation.endsWith(".erase"));
+  assert.deepEqual(missing.review.possibleEntries,[]);
+  assert.deepEqual(missing.review.serviceImport,{module:"@sdk/books",name:"BOOKS_SERVICE_NAME"});
+  assert.equal(missing.handler,undefined);
   await writeFile(resolve(dir,"gateway/src/receiver.ts"),controller.replace("@sdk/books","@other/books"));
   const fresh=await scanWorkspace({workspace});
   assert.deepEqual(fresh.graph.workspace.links.find(l=>l.operation.endsWith(".list")).review.possibleEntries,[]);

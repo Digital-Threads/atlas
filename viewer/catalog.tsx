@@ -358,7 +358,17 @@ function Browser({ index, catalog, choose, page, move, input, submit, search:ope
     const filtered = page.tab === "all" && !page.app && !page.type && !page.severity ? items : items.filter(n => (page.tab === "all" || group(n) === page.tab) &&
       inScope(n, {appId:page.app}) && (!page.type || page.type === n.type) && (!page.severity || page.severity === n.severity));
     if (!search) return filtered;
-    return findItems(filtered,search,page.tab==="all" ? item=>moduleMatch(catalog,item,search)+" "+(item.description ?? "") : undefined);
+    const hits=findItems(filtered,search,page.tab==="all" ? item=>moduleMatch(catalog,item,search)+" "+(item.description ?? "") : undefined);
+    // Break ties among leading namesakes only. Keep exact paths and project
+    // filters ahead of every weaker match.
+    if (hits.length>1 && declaredModule(hits[0]) && hits[1].label===hits[0].label) {
+      let end=1;
+      while (end<hits.length && hits[end].label===hits[0].label && declaredModule(hits[end])) end++;
+      const equal=hits.slice(0,end);
+      equal.sort((a,b)=>Number(!!moduleOverview(catalog,b))-Number(!!moduleOverview(catalog,a)));
+      return equal.concat(hits.slice(end));
+    }
+    return hits;
   }, [catalog, items, search, tree, quality, diagram, operations, connection, page.tab, page.app, page.type, page.severity, page.project, page.section, local, bookmarks, recent]);
   const searching=page.tab==="all" && !!search;
   const alternative=useMemo(()=>searching && terms.length && (!direct.length || alias)
@@ -562,7 +572,7 @@ function Browser({ index, catalog, choose, page, move, input, submit, search:ope
               <Button variant="link" onClick={() => {move({tab:page.tab});input.current?.focus();}}>{msg("Сбросить фильтры")}</Button>}
             {ambiguousAddress && <p className="lib-scope">{msg("Подходят несколько маршрутов. Сверьте метод, проект и путь.")}</p>}
             {!ambiguousAddress && search && list[0] && list[0].label===list[1]?.label &&
-              <p className="lib-scope">{msg("Несколько объектов с таким именем. Выберите проект и файл в списке.")}</p>}
+              <p className="lib-scope">{declaredModule(list[0]) ? msg("Одинаковые имена модулей. Сравните проекты и точки входа.") : msg("Несколько объектов с таким именем. Выберите проект и файл в списке.")}</p>}
             {(!searching || !!list.length) && <Results project={index.workspace?undefined:index.project}
               hint={searching ? item=>{
                 const match=moduleHint(catalog,item,alternative?.hits.includes(item) ? alternative.term : search);

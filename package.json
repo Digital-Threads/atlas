@@ -1,6 +1,6 @@
 {
   "name": "@dthreads/atlas",
-  "version": "0.5.3",
+  "version": "0.5.4",
   "description": "Architecture intelligence for NestJS codebases.",
   "keywords": [
     "nestjs",

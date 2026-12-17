@@ -57,7 +57,7 @@ export { createNestRuntimeInterceptor, RuntimeTracer } from "./runtime/tracer.js
 export type { RuntimeTracerOptions, RuntimeSpan } from "./runtime/tracer.js";
 export type { FileScanOptions, FileScanResult } from "./scanner/file-scanner.js";
 
-const ANALYSIS_CACHE_VERSION = 83;
+const ANALYSIS_CACHE_VERSION = 84;
 
 export async function scanProject(options: ScanOptions): Promise<ScanResult> {
   return scanToDisk(options, "project");

@@ -37,6 +37,7 @@ declare global {
 type Focus = { effect?:boolean; via?:number[]; batch?: number; route: string; step: number; edge?: boolean; handler?: string };
 const warnings: Record<string, string> = {
   missing_branch:msg("Этой ветки нет в снимке"),
+  unresolved_call: msg("Не удалось определить следующий вызов"),
   missing_source: msg("Нет исходника одного из методов"), order: msg("Часть вызовов зависит от условий или выполняется параллельно. Номера показывают порядок разбора кода"),
   cycle: msg("Повторный вход в метод"), separate_branch: msg("Вложенные обработчики пропущены"),
   limit: msg("Достигнут лимит шагов"), multiple_handlers: msg("У адреса несколько обработчиков"),
@@ -160,6 +161,7 @@ function Code({ text }: { text: string }) {
 }
 
 const explanations = {
+  present: msg("Вызов возможен, только если объект или метод доступен"),
   then:msg("Условие истинно"),
   else:msg("Альтернативная ветка, условие ложно"),
   continue:msg("Только если проверка не завершила метод"),
@@ -180,6 +182,7 @@ function AnalysisScope({steps,index,issues,select}:{
     const seen=new Set<string>();
     steps.forEach((step,i)=>{
       const labels=[];
+      if (step.unresolvedCalls?.length) labels.push(warnings.unresolved_call);
       if (step.gap) labels.push(stepName(step));
       else if ((step.kind==="call" || step.kind==="handler") && !index.methods[step.target]) {
         labels.push(msg("Метод не найден"));
@@ -366,6 +369,14 @@ function Explorer({ index, initial, appearance }: {
     const extra=requestFlow(index,focus.route,steps.length+batchSize,focus.handler,focus.via,focus.effect);
     return String(extra.steps.length-steps.length)+(extra.warnings.includes("limit") ? "+" : "");
   },[steps,issues,index,focus.route,focus.handler,focus.via,focus.effect]);
+  const repeated=useMemo(()=>{
+    const seen=new Set<string>(), duplicates=new Set<string>();
+    for(const s of steps) {
+      if(seen.has(s.label)) duplicates.add(s.label);
+      seen.add(s.label);
+    }
+    return duplicates;
+  },[steps]);
   const selected = focus.step;
   const step = steps[selected];
   const current = useMemo(() => requestEntry(index,focus.route)!,[index,focus.route]);
@@ -572,6 +583,7 @@ function Explorer({ index, initial, appearance }: {
             <b>{i+1}</b>
             <span><small>{stepName(s)}{s.inferred && (" "+msg("· предположение"))}
               {steps.length>7 && s.parent!==undefined && (" "+msg("· из шага")+" ")+(s.parent+1)}
+              {repeated.has(s.label) && " · L"+s.evidence[0].lines[0]}
               {s.order === "unknown" ? (" "+msg("· порядок неизвестен")) : s.order === "parallel" ? (" "+msg("· параллельно")) : ""}</small><strong>{title(s)}</strong>
               {hasObservations && i>0 && <small className="step-proof">{s.pathObservations ?
                 msg("Прослежено от входа") : s.observations ? msg("Только отдельный вызов") : msg("По коду")}</small>}
@@ -586,7 +598,7 @@ function Explorer({ index, initial, appearance }: {
         setMap(false);
         requestAnimationFrame(()=>list.current?.querySelector<HTMLButtonElement>("[aria-current]")?.focus());
       }}>
-        <FlowMap key={focus.route+":"+focus.via?.join(".")} steps={steps} selected={selected} select={select} choices={chooseBranch}
+        <FlowMap key={focus.route+":"+focus.via?.join(".")} steps={steps} selected={selected} select={select} choices={chooseBranch} repeated={repeated}
           openChildren={()=>findStep(selected)} more={issues.includes("limit")}/>
       </Graphic>}
       <aside ref={detail} aria-label={msg("Обоснование")}>
@@ -600,6 +612,12 @@ function Explorer({ index, initial, appearance }: {
           trigger={background} inspect={route=>go({route,step:0})} effect={focus.effect} main={()=>go({route:focus.route,handler:focus.handler,step:0})}
           via={focus.via} follow={(via,effect,atCall)=>go({route:focus.route,handler:focus.handler,step:atCall?via.length+1:0,via,effect,batch:Math.max(batchSize,via.length+2)})} {...{steps,index,select,extend}} more={issues.includes("limit")}
           open={(id,line)=>browse({tab:"all",id,line:String(line)},false,{back:"К разбору запроса",title:current.label})}/>}
+        {step.unresolvedCalls?.map((gap,i)=><div key={i} className="branch-note" role="note">
+          <b>L{gap.line}</b> {gap.expression}
+          <p>{gap.reason==="dynamic" ? msg("Имя метода определяется во время выполнения. Проверьте значение ключа.") :
+            msg("Получатель вызова может меняться. Проверьте присваивание и привязку метода.")}</p>
+          <Button variant="link" onClick={()=>browse({tab:"all",id:step.target,line:String(gap.line)},false,{back:"К разбору запроса",title:current.label})}>{msg("Код")} · L{gap.line}</Button>
+        </div>)}
         {step.conditionalRegistration && <div className="remote" role="note">
           <b>{msg("Подключается по условию")}</b>
           <p>{msg("Проверьте регистрацию обработчика в модуле и журнал запуска для выбранного окружения.")}</p>

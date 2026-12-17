@@ -32,6 +32,12 @@ an alternative branch. A database write in the source can still roll back.
 Check the target environment before trusting an inferred service connection.
 Use [runtime evidence](#optional-runtime-evidence) to verify a particular test run.
 
+On a long request, use **Fit all** to see the whole loaded tree. When labels
+would be too small, **Key steps** lists the entry, handler and landmarks.
+Select one to zoom in. The last displayed step may belong to a different
+branch. If Atlas cannot resolve a dynamic method or receiver, open the
+warning to inspect the expression and its source line.
+
 If the browser does not open, run `npx --yes @dthreads/atlas@latest serve`
 from the same directory and visit the printed local URL. After changing
 code or upgrading Atlas, repeat the scan and reload the page.
@@ -1104,6 +1110,11 @@ Run the scan again with the same output path to update the current report.
 Each distinct `--output` directory keeps its own snapshot until you remove it.
 Keep any local rules, runtime observations and theme changes you need before
 removing an old snapshot. Atlas does not delete your other output directories.
+
+If a local scan was interrupted, repeat the same command. Atlas can recover
+a lock when the operating system confirms that its owner has exited. A live
+owner, a different host or an unverifiable lock requires a separate check.
+Avoid deleting a lock while another writer could be active.
 
 For a workspace, open the top-level viewer in the workspace output directory.
 Builds after 0.5.2 store incremental data in `members/` without generating a

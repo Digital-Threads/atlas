@@ -140,7 +140,7 @@ export interface WorkspaceLink {
     otherDeclarations?:(SourceLocation & {label:string})[];
   };
   review?: {
-    from:string[]; configured:string[]; possibleEntries:string[]; importHint?:string;
+    from:string[]; configured:string[]; possibleEntries:string[]; importHint?:string; serviceImport?:{module:string;name:string};
     deployment?:{
       variable:string;sites:SourceLocation[];project?:string;commit?:string;
       state:"outside"|"no_source"|"missing_method"|"candidate"|"uncertain";
@@ -208,7 +208,7 @@ export type LinkProposal = {
 
 export interface WorkspaceSnapshot {
   proposals?: LinkProposal[];
-  localRules?: {bindings:number; channels:number; skipped:number};
+  localRules?: {bindings:number; channels:number; skipped:number; ignored?:{kind:"bindings"|"channels";number:number;reason:"unselected"|"moved"}[]};
   discovered?: number;
   discovery?: {unselected:string[]; unrecognized:string[]; ignored:number};
   id: string;

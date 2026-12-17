@@ -45,6 +45,7 @@ export async function checkBranchView(browser,out) {
       await page.goto(base+"#"+new URLSearchParams({route:"route:GET:/tree/"+route,step:"3"}));
       if(width<1161)await button("Карта").click();
       await verify("branch",4,1,3);
+      assert.match(await page.locator(".react-flow__node.selected .node-card").getAttribute("title"),/ · L\d+$/);
       await button("Найти шаг").press("Enter");
       const dialog=page.getByRole("dialog",{name:"Найти шаг"});
       const input=dialog.getByRole("searchbox");

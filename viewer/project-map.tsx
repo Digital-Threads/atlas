@@ -1,4 +1,4 @@
-import {deploymentTitle,registrationIssue,ReviewGroups} from "./review-evidence";
+import {deploymentTitle,registrationIssue,ReviewGroups,reviewKey} from "./review-evidence";
 import { msg, locale } from "./i18n";
 import { callSite, serviceTitle, involvesProject } from "./topology";
 import { RequestPreview } from "./request-preview";
@@ -119,6 +119,7 @@ export function MessageMatches({catalog,links,move,compact=false,project}:{
 }
 
 const reviewLabels={
+  unknown_service:msg("gRPC · не найдено имя сервиса"),
   grpc_registration:msg("gRPC · проверить регистрацию клиента"),
   unverified_rpc_address:msg("gRPC · проверить адрес сервера"),
   unknown_sender:msg("gRPC · неизвестен отправитель"),
@@ -134,6 +135,7 @@ function reviewGroup(link:WorkspaceLink):keyof typeof reviewLabels | undefined {
     if(/^[a-z0-9.-]+\.[a-z][a-z0-9-]*$/i.test(link.client))return "http_domain";
   }
   if(link.protocol!=="grpc")return;
+  if(link.reason==="unknown_service" && link.review?.serviceImport)return "unknown_service";
   if(registrationIssue(link))return "grpc_registration";
   if(link.reason==="unverified_rpc_address" || link.reason==="unknown_sender" || link.reason==="shared_sender")return link.reason;
   if(link.review && !link.review.possibleEntries.length)return "grpc_handler";
@@ -156,21 +158,25 @@ export function CallList({workspace,page,move}:{workspace:WorkspaceSnapshot;page
   }
   const matches=scope.filter(l=>(!page.status || (page.status==="automatic"?!!l.automatic:
     page.status===l.status || page.status===reviewGroup(l))) &&
-    (!term || [serviceTitle(l),l.caller,l.operation,l.client,l.site.file,l.server?.file,l.channel?.group,l.review?.deployment?.project,l.configuration?.variable,l.grpcClients?.flatMap(c=>[c.file,...c.variables]).join(" ")]
+    (page.review ? reviewKey(l)===page.review : !term || [serviceTitle(l),l.caller,l.operation,l.client,l.review?.serviceImport?.module,l.review?.serviceImport?.name,l.site.file,l.server?.file,l.channel?.group,l.review?.deployment?.project,l.configuration?.variable,l.grpcClients?.flatMap(c=>[c.file,...c.variables]).join(" ")]
       .some(label=>label?.toLowerCase().includes(term))));
   const max=Math.max(30,Number(page.at)||0);
   return <section className="call-list lib-content">
     <Button variant="link" onClick={()=>move({tab:"map",mode:"projects",project:page.project})}><Icon name="back"/>{msg("Карта проектов")}</Button>
     <h2>{msg("Связи сервисов")} · {page.project || msg("Все проекты")}</h2>
     <p>{workspace.environment} · {workspace.localRules?".atlas/links.json":workspace.discovered===undefined?"atlas.workspace.yaml":msg("Без локальных правил")}</p>
+    {!!workspace.localRules?.ignored?.length && <details className="review-groups">
+      <summary>{msg("Правила вне выбранных проектов")} · {workspace.localRules.skipped}</summary>
+      {workspace.localRules.ignored.map(r=><p key={r.kind+r.number}>{r.kind} #{r.number} · {r.reason==="moved" ? msg("Путь проекта изменился") : msg("Проект отсутствует в выборке")}</p>)}
+    </details>}
     <div className="call-filters">
       <SearchField input={input} label={msg("Поиск связи")} placeholder={msg("Метод, файл, клиент или переменная")} value={page.match??""}
-        change={match=>move({...page,at:undefined,match},!!page.match)}/>
-      <Select label={msg("Проект")} value={page.project??""} onChange={e=>move({...page,project:e.target.value,status:undefined,at:undefined})}>
+        change={match=>move({...page,at:undefined,match,review:undefined},!!page.match)}/>
+      <Select label={msg("Проект")} value={page.project??""} onChange={e=>move({...page,project:e.target.value,status:undefined,at:undefined,review:undefined})}>
         <option value="">{msg("Все проекты")}</option>
         {workspace.projects.map(p=><option key={p.id} value={p.id}>{p.directory??p.id}</option>)}
       </Select>
-      <Select label={msg("Статус связи")} value={page.status??""} onChange={e=>move({...page,status:e.target.value,at:undefined})}>
+      <Select label={msg("Статус связи")} value={page.status??""} onChange={e=>move({...page,status:e.target.value,at:undefined,review:undefined})}>
         <option value="">{msg("Все статусы")}</option>
         {!!automatic && <option value="automatic">{msg("Найдено автоматически по коду")} · {automatic}</option>}
         {[...new Set(scope.map(l=>l.status))].map(s=><option key={s} value={s}>{statuses[s]} · {scope.filter(l=>l.status===s).length}</option>)}
@@ -179,7 +185,9 @@ export function CallList({workspace,page,move}:{workspace:WorkspaceSnapshot;page
         </optgroup>}
       </Select>
     </div>
-    {!term && page.status==="unresolved" && <ReviewGroups links={matches} select={match=>move({...page,at:undefined,match})}/>}
+    {!term && (!page.status || page.status==="unresolved") && <ReviewGroups links={matches}
+      select={(match,review)=>move({...page,at:undefined,status:"unresolved",match,review})}/>}
+    {page.review && <Button variant="link" onClick={()=>move({...page,at:undefined,match:undefined,review:undefined})}>{msg("Сбросить группу")}</Button>}
     <p role="status">{msg("Найдено")} · {matches.length} {msg("из")} {scope.length}</p>
     {matches.slice(0,max).map(link=><Button className="lib-row" key={link.id} onClick={()=>move({
       tab:"map",mode:"links",pick:link.id,project:page.project??link.source})}>

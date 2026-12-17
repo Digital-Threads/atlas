@@ -1,5 +1,6 @@
 import { lstat,readFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import type { WorkspaceSnapshot } from "../core/types.js";
 import { manifest } from "./check.js";
 import type { Candidate } from "./discover.js";
 
@@ -29,10 +30,17 @@ export async function selectedRules(root:string,projects:Candidate[]) {
   if (!saved) return;
   const selected=new Map(projects.map(p=>[p.id,p.path]));
   const ids=new Set(saved.projects.filter(p=>selected.get(p.id)===p.path).map(p=>p.id));
-  const include=(ref?:string)=>!ref || ids.has(ref.split("/")[0]);
-  const bindings=saved.bindings.filter(b=>include(b.from)&&include(b.target)&&include(b.definitions));
-  const channels=saved.channels.filter(c=>include(c.from)&&include(c.outbox?.from)&&c.subscribers.every(s=>include(s.target)));
+  // Keep the location of a skipped rule without disclosing unselected paths.
+  const ignored:NonNullable<NonNullable<WorkspaceSnapshot["localRules"]>["ignored"]>=[];
+  function include(kind:"bindings"|"channels",index:number,...refs:(string|undefined)[]) {
+    const missing=refs.map(ref=>ref?.split("/")[0]).find(id=>id && !ids.has(id));
+    if (!missing) return true;
+    ignored.push({kind,number:index+1,reason:selected.has(missing) ? "moved" : "unselected"});
+    return false;
+  }
+  const bindings=saved.bindings.filter((b,i)=>include("bindings",i,b.from,b.target,b.definitions));
+  const channels=saved.channels.filter((c,i)=>include("channels",i,c.from,c.outbox?.from,...c.subscribers.map(s=>s.target)));
   const declarations=new Map(saved.projects.filter(p=>ids.has(p.id)).map(p=>[p.id,p.grpcDeclarations]));
   return {environment:saved.environment,bindings,channels,declarations,
-    skipped:saved.bindings.length-bindings.length+saved.channels.length-channels.length};
+    skipped:ignored.length, ignored:ignored.length ? ignored : undefined};
 }

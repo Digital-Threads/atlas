@@ -1,11 +1,19 @@
-import { Node, type Statement } from "ts-morph";
+import { Node, SyntaxKind, type Statement } from "ts-morph";
 import type { StepGuard } from "../core/request-flow.js";
+
+function literal(node:Node):boolean|undefined {
+  if (Node.isParenthesizedExpression(node)) return literal(node.getExpression());
+  if (node.getKind()===SyntaxKind.TrueKeyword) return true;
+  if (node.getKind()===SyntaxKind.FalseKeyword) return false;
+}
 
 function exits(node: Node | undefined): boolean {
   if (!node) return false;
   if (Node.isReturnStatement(node) || Node.isThrowStatement(node)) return true;
   if (Node.isBlock(node)) return node.getStatements().some(exits);
-  return Node.isIfStatement(node) && exits(node.getThenStatement()) && exits(node.getElseStatement());
+  if (!Node.isIfStatement(node)) return false;
+  const truth=literal(node.getExpression());
+  return (truth===false || exits(node.getThenStatement())) && (truth===true || exits(node.getElseStatement()));
 }
 
 interface Prefix { stopped: boolean; guards: StepGuard[] }
@@ -20,7 +28,7 @@ function analyzeBlock(statements: Statement[]) {
     if (prefix.stopped) continue;
     if (exits(statement)) { prefix = { ...prefix, stopped:true }; continue; }
     const line = statement.getStartLineNumber();
-    if (Node.isIfStatement(statement) && (exits(statement.getThenStatement()) || exits(statement.getElseStatement()))) {
+    if (Node.isIfStatement(statement) && literal(statement.getExpression())===undefined && (exits(statement.getThenStatement()) || exits(statement.getElseStatement()))) {
       prefix = { ...prefix, guards:[...prefix.guards,{kind:"continue",line}] };
     }
     if (Node.isExpressionStatement(statement)) {
@@ -47,7 +55,9 @@ export function controlFlow(node: Node, boundary: Node) {
     } else if (Node.isIfStatement(parent) || Node.isConditionalExpression(parent)) {
       const then = Node.isIfStatement(parent) ? parent.getThenStatement() : parent.getWhenTrue();
       const other = Node.isIfStatement(parent) ? parent.getElseStatement() : parent.getWhenFalse();
-      if (child===then || child===other) guards.unshift({kind:child===then ? "then":"else",line:parent.getStartLineNumber(),offset:parent.getStart()});
+      const truth=literal(Node.isIfStatement(parent) ? parent.getExpression() : parent.getCondition());
+      if ((truth===false && child===then) || (truth===true && child===other)) return {stopped:true,guards:[]};
+      if (truth===undefined && (child===then || child===other)) guards.unshift({kind:child===then ? "then":"else",line:parent.getStartLineNumber(),offset:parent.getStart()});
     } else if (Node.isForStatement(parent) || Node.isForOfStatement(parent) || Node.isForInStatement(parent) ||
                Node.isDoStatement(parent) || Node.isWhileStatement(parent)) {
       if (parent.getStatement()===child) guards.unshift({kind:"loop",line:parent.getStartLineNumber()});

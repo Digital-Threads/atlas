@@ -1,4 +1,6 @@
 import { grpcClientRegistrations } from "./grpc-clients.js";
+import { dependencyCalls } from "./dependency-calls.js";
+import type { UnresolvedCall } from "../core/request-flow.js";
 import { memberExpression } from "./member-expression.js";
 import { sourcePreview } from "./source-preview.js";
 import { integrationReader } from "./integration-sites.js";
@@ -463,7 +465,9 @@ function parseClass(
     addSchedules(method,methodId,info.file,classes.fileNames,addNode,addEdge);
     parseAsyncConsumer(info, method, methodId, addNode, addEdge, classes.fileNames);
     parseCqrsCalls(info, method, methodId, addNode, addEdge);
-    parseMethodRelations(info, method, methodId, classes, addNode, addEdge);
+    const unresolvedCalls:UnresolvedCall[]=[];
+    parseMethodRelations(info, method, methodId, classes, addNode, addEdge, unresolvedCalls);
+    if (unresolvedCalls.length) addNode({id:member.id,label:member.label,type:member.type,metadata:{unresolvedCalls}});
     parseAppliedDecorators(method.getDecorators(), methodId, classes, info.file, addNode, addEdge);
   }
   parseAppliedDecorators(info.declaration.getDecorators(), info.id, classes, info.file, addNode, addEdge);
@@ -857,12 +861,15 @@ function parseMethodRelations(
   classes: ClassRegistry,
   addNode: NodeAdder,
   addEdge: EdgeAdder,
+  unresolvedCalls: UnresolvedCall[],
 ) {
   const dataRelations = new Set<string>();
   // Preserve repeated calls without changing the identity/count of graph relations.
   const sites = new Map<string, ReturnType<typeof callSite>[]>();
   const callbacks = new Map<Node, string>();
   const requestBody=tsRestBody(method);
+  const calls=method.getBody()?.getDescendantsOfKind(SyntaxKind.CallExpression) ?? [];
+  const {resolutions,expanded}=dependencyCalls(method,info.constructorTypes,calls);
   function link(node: Node, to: string, type: GraphEdge["type"], metadata: Record<string, unknown>, inferred = false) {
     const callback = callbacks.size && node.getAncestors().find(parent => callbacks.has(parent));
     const origin = callback ? callbacks.get(callback)! : methodId;
@@ -871,6 +878,10 @@ function parseMethodRelations(
       ...(typeof metadata.orm==="string" && Node.isCallExpression(node) ? {fields:dataFields(node,metadata.orm)} : {}),
       ...(metadata.client==="gRPC" && Node.isCallExpression(node) ? {responseReads:responseReads(node)} : {}) };
     if (site.stopped) return;
+    const resolution=Node.isCallExpression(node) && resolutions.get(node);
+    if (resolution && "optional" in resolution && resolution.optional) {
+      site.guards=[...site.guards??[],{kind:"present",line:site.startLine}];
+    }
     if (callback) site.context = site.context.slice(0, site.context.indexOf("callback"));
     const previous = sites.get(key);
     if (previous) {
@@ -900,7 +911,9 @@ function parseMethodRelations(
   }
 
   const remotes = grpcCalls(method, info.injectionTokens, classes.fileNames,classes.serviceNames);
-  for (const call of method.getBody()?.getDescendantsOfKind(SyntaxKind.CallExpression) ?? []) {
+  for (const call of calls) {
+    if (expanded.has(call)) continue;
+    const resolution=resolutions.get(call);
     const expression = memberExpression(call.getExpression());
     const remote = remotes.get(call);
     if (remote) {
@@ -1041,7 +1054,15 @@ function parseMethodRelations(
         continue;
       }
     }
-    const serviceCall = expression.match(/^this\.([A-Za-z_$][\w$]*)\.([A-Za-z_$][\w$]*)$/);
+    if (resolution && "problem" in resolution) {
+      const site=callSite(call,method,info.file,requestBody);
+      if (!site.stopped && !site.context.includes("callback")) {
+        const expression=call.getExpression().getText().replace(/\s+/g," ").slice(0,120);
+        unresolvedCalls.push({line:site.startLine,expression,reason:resolution.problem});
+      }
+      continue;
+    }
+    const serviceCall = resolution ? ["",resolution.field,resolution.method] : expression.match(/^this\.([A-Za-z_$][\w$]*)\.([A-Za-z_$][\w$]*)$/);
     if (serviceCall) {
       const [, property, targetMethod] = serviceCall;
       const typeName = info.constructorTypes.get(property);
