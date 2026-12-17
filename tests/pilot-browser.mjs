@@ -22,6 +22,8 @@ try {
       routes: routes.length, ambiguous: routes.filter(f => f.status === "ambiguous").length, withEffect: candidates.length,
       indexMs: Math.round(built - start), allRoutesMs: Math.round(query - built) });
     assert.ok(candidates.length);
+    const projectMap = graph.workspace && (graph.workspace.discovered !== undefined ||
+      !graph.workspace.links.some(l => l.status === "linked"));
     const page = await browser.newPage({locale:"ru-RU", viewport: { width: 1280, height: 720 }, offline: true });
     page.setDefaultTimeout(6000);
     let errors = 0;
@@ -59,7 +61,16 @@ try {
         const options = page.locator(".results button");
         assert.ok(await options.count() >= matches.length);
         await options.nth(matches.indexOf(route)).click();
-        assert.equal(await page.locator(".route small").innerText(), route.app?.name ?? "Не определено");
+        const selected=new URLSearchParams(new URL(page.url()).hash.slice(1));
+        assert.ok(selected.get("route")===route.id, "Wrong application for duplicate route");
+        if (index.routes.some(r => r.app?.id !== route.app?.id)) {
+          const app = page.locator(".route small");
+          assert.ok(await app.getAttribute("title") === (route.app?.file ?? "Приложение неизвестно"));
+          const directory = index.workspace?.projects.find(p => p.id === route.project)?.directory;
+          const name = route.app?.name ?? "Не определено";
+          const nested = directory && (name === route.project || name.startsWith(route.project + " / "));
+          assert.ok((await app.innerText()).includes(nested ? directory : name));
+        }
       }
       await page.locator(".steps button").nth(position).click();
       await page.locator(".current[data-line='" + evidence.lines[0] + "']").waitFor();
@@ -84,9 +95,12 @@ try {
     const catalogMs = await page.evaluate(()=>window.catalogReady);
     assert.ok(catalogMs>0);
     if (graph.workspace) {
-      assert.equal(await page.locator(".lib-wire").count(), graph.workspace.links.length ? 1 : 0);
+      const total = graph.workspace.links.length;
+      assert.equal(await page.locator(".call-summary").count(), total ? 1 : 0);
+      if (total) assert.equal(await page.locator(".call-summary b").innerText(), "Связи сервисов · " + total);
+      if (!projectMap) await page.locator(".lib-wire").waitFor();
       if (graph.workspace.packages?.some(p => p.status === "conflict")) {
-        await page.getByText("Конфликт package.json и lock-файла").first().waitFor();
+        await page.getByText(/Конфликт package\.json и lock-файла|Конфликт версий зависимости/).first().waitFor();
       }
     }
     const sample=candidates[0].flow.steps.find(s=>["read","write","external"].includes(s.kind) && index.methods[s.evidence[0].owner]?.code);
@@ -108,8 +122,14 @@ try {
     assert.ok(displayed<=13 && displayed>=2);
     if(graph.workspace) {
       await page.getByRole("button",{name:"Сервисы",exact:true}).click();
-      await page.locator(".topo-heading select").waitFor();
-      assert.equal(await page.locator(".topo-heading option").count(),graph.workspace.projects.length);
+      if (projectMap) {
+        const count=page.locator(".project-heading h2 span");
+        await count.waitFor();
+        assert.equal(Number(await count.innerText()), graph.workspace.projects.length);
+      } else {
+        await page.locator(".topo-heading select").waitFor();
+        assert.equal(await page.locator(".topo-heading option").count(),graph.workspace.projects.length);
+      }
     }
     console.log({fullSearchToCodeMs:Math.round(code-begin),mapMs,displayed});
     await page.keyboard.press("Escape");
@@ -161,7 +181,7 @@ try {
       await page.locator(".lib-tabs").getByRole("button",{name:"Данные",exact:true}).click();
       await page.locator(".db-scene .db-card").first().waitFor();
       const erdMs=Math.round(performance.now()-start);
-      assert.equal(Number(await page.locator(".db-lookup span").textContent()),tables.size);
+      assert.equal(await page.locator(".db-lookup span").textContent(),"Таблиц "+tables.size);
       for(const target of [last,connected].filter(Boolean)) {
         await page.locator(".db-lookup").click();
         const field=page.getByLabel("Найти таблицу");
@@ -171,7 +191,7 @@ try {
         await page.locator(".db-picker").waitFor({state:"detached"});
         assert.ok((await page.locator(".db-heading h2").textContent())===target.name);
         assert.ok(new URLSearchParams(new URL(page.url()).hash.slice(1)).get("root")===target.item.id);
-        if(target===connected) await page.locator(".db-scene .react-flow__edge").waitFor();
+        if(target===connected) await page.locator(".db-scene .react-flow__edge").first().waitFor();
         await page.locator(".db-panel .switch").getByText("Поля").click();
         assert.ok((await page.locator(".db-panel h3 small").innerText()).endsWith("из "+target.columns.length));
         await page.locator(".db-panel .switch").getByText("Ключи").click();
@@ -300,7 +320,7 @@ try {
         if(sample.source) {
           await page.locator(".risk-source").click();
           await page.locator(".lib-code .highlight").waitFor();
-          assert.ok(await page.locator(".lib-id").innerText()===sample.source.id);
+          assert.ok(await page.locator(".lib-id").textContent() === sample.source.id);
         }
       }
       console.log({risks:findings.length,unresolved:findings.filter(f=>!f.target).length,qualityMs});
