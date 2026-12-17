@@ -151,6 +151,30 @@ test("selection accepts an aliased workspace root and rejects redirected project
   await assert.rejects(scanWorkspace({...options,projects:[{...projects[0],path:"redirected"}]}),/became a symlink/);
 });
 
+test("default CLI scans only update .atlas without leaving files in home, temp or source directories",async()=>{
+  const base=testDirectory("atlas-isolated-");
+  const home=resolve(base,"home");
+  const tmp=resolve(base,"temp");
+  const cwd=resolve(base,"project");
+  await mkdir(home);
+  await mkdir(tmp);
+  await writeSources(cwd,{"src/main.ts":"export const answer = 1;"});
+  const env={...process.env,HOME:home,USERPROFILE:home,XDG_CACHE_HOME:home,TMPDIR:tmp,TEMP:tmp,TMP:tmp};
+  const contents=async ()=>(await readdir(base,{recursive:true})).map(f=>f.replaceAll("\\","/")).sort();
+  const before=await contents();
+  let files;
+  for (const flags of [[],[],["--no-cache"]]) {
+    const result=spawnSync(process.execPath,[resolve("dist/cli/index.js"),"scan",...flags],{cwd,env,encoding:"utf8",timeout:30000});
+    assert.equal(result.status,0,result.stderr);
+    const names=await contents();
+    assert.deepEqual(names.filter(name=>!/^project\/\.atlas(?:\/|$)/.test(name)),before);
+    assert.ok(names.includes("project/.atlas/viewer/index.html"));
+    assert.ok(!names.some(name=>name.includes(".atlas-stage-") || name.endsWith(".atlas-write.lock")));
+    if(files)assert.deepEqual(names,files);
+    files=names;
+  }
+});
+
 test("workspace rescans reuse compact member data and write only one report and viewer", async () => {
   const root = testDirectory("atlas-storage-");
   for (const folder of ["api", "worker"]) {

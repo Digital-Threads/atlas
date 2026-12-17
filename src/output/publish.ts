@@ -1,4 +1,4 @@
-import { copyFile, lstat, mkdir, mkdtemp, open, readdir, rename, rm, unlink } from "node:fs/promises";
+import { copyFile, link, lstat, mkdir, mkdtemp, open, readdir, rename, rm, unlink } from "node:fs/promises";
 import { resolve } from "node:path";
 import { retiredPreviews } from "./methods.js";
 import { setTimeout as wait } from "node:timers/promises";
@@ -33,7 +33,19 @@ async function existing(file: string) {
   });
 }
 
-// Stage in the target filesystem, validate destinations and keep rollback copies.
+// Only for generated files that are replaced by rename, never edited in place.
+// Both names work as regular files, including if one is moved or removed.
+export async function linkOrCopy(source: string, destination: string) {
+  try {
+    await link(source, destination);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (!code || !["EPERM", "EACCES", "ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EXDEV", "EMLINK", "EINVAL"].includes(code)) throw error;
+    await copyFile(source, destination);
+  }
+}
+
+// Stage in the target filesystem, validate destinations and keep rollback files.
 // No user directories are moved, including when --output points at a shared folder.
 export async function publish(root: string, generate: (stage:string) => Promise<void>) {
   const stage = await mkdtemp(resolve(root,".atlas-stage-"));
@@ -59,7 +71,7 @@ export async function publish(root: string, generate: (stage:string) => Promise<
       if (info && !info.isFile()) throw new Error("Expected a regular output file at " + file);
       if (info && file === "viewer/theme.local.css") continue;
       const previous = info ? resolve(stage,".previous-"+plan.length) : undefined;
-      if (previous) await copyFile(target,previous);
+      if (previous) await linkOrCopy(target,previous);
       plan.push({next:retired.has(file) ? undefined : resolve(stage,file),target,previous});
     }
     const done: typeof plan = [];

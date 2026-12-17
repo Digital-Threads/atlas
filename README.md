@@ -1110,6 +1110,12 @@ Builds after 0.5.2 store incremental data in `members/` without generating a
 second viewer and report for every project. Old copies from previous versions
 may still be present. Only the combined viewer is kept up to date.
 
+On file systems that allow hard links, `graph.json` and `viewer/graph.json`
+share the same data on disk. Treat both paths as read-only. Changing the
+contents of one also changes the other. Atlas replaces the files on export.
+If linking is unavailable, Atlas copies the graph so the viewer still works
+when moved on its own.
+
 ```text
 .atlas/
   cache/
