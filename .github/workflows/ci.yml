@@ -51,7 +51,12 @@ jobs:
       fail-fast: false
       matrix:
         # Playwright 1.59.1 has no browser builds for Ubuntu 26.04.
-        os: [ubuntu-24.04, windows-latest, macos-latest]
+        os:
+          - ubuntu-24.04
+          - windows-latest
+          # Test Intel on pull requests and Apple Silicon on main. A saturated
+          # ARM64 pool can cancel a job before a runner starts any tests.
+          - ${{ github.event_name == 'pull_request' && 'macos-26-intel' || 'macos-latest' }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
