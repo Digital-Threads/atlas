@@ -32,6 +32,28 @@ jobs:
           archive="$(npm pack --ignore-scripts --silent --pack-destination "$RUNNER_TEMP")"
           sha256sum "$RUNNER_TEMP/$archive"
           echo "ARCHIVE=$RUNNER_TEMP/$archive" >> "$GITHUB_ENV"
-      - run: npm publish "$ARCHIVE" --ignore-scripts --access public --provenance
+      - name: Check for an identical release already published with interactive npm login
+        id: registry
+        run: |
+          node --input-type=module <<'NODE'
+          import { createHash } from "node:crypto";
+          import { appendFileSync, readFileSync } from "node:fs";
+          const { name, version } = JSON.parse(readFileSync("package.json", "utf8"));
+          const url = "https://registry.npmjs.org/" + encodeURIComponent(name) + "/" + encodeURIComponent(version);
+          const response = await fetch(url, {signal: AbortSignal.timeout(30000)});
+          if (response.status === 404) {
+            appendFileSync(process.env.GITHUB_OUTPUT, "publish=true\n");
+          } else {
+            if (!response.ok) throw new Error("npm registry returned " + response.status);
+            const release = await response.json();
+            const digest = createHash("sha512").update(readFileSync(process.env.ARCHIVE)).digest("base64");
+            if (release.name !== name || release.version !== version || release.dist?.integrity !== "sha512-" + digest) {
+              throw new Error("Published package differs from the verified release archive");
+            }
+            console.log("Verified the published package against the release build", name, version);
+          }
+          NODE
+      - if: steps.registry.outputs.publish == 'true'
+        run: npm publish "$ARCHIVE" --ignore-scripts --access public --provenance
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
