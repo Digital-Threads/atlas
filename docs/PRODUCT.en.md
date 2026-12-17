@@ -50,7 +50,9 @@ For the sample application, open **Overview → Follow a request** and choose `P
 
 At step 6, **Open table User → Read** lists seven routes. Why does `DELETE /api/users/:id` appear there? In this sample, `removeUser` calls `findAll`, which runs `findMany`. Check the implementation before inferring behavior from the HTTP verb.
 
-- **Branch** keeps the current ancestry and nearby calls visible. **All steps** includes the other loaded branches. **Fit flow** frames the loaded tree. Load the next batch when more steps are available.
+- **Branch** keeps the current ancestry and nearby calls visible. **All steps** includes the other loaded branches. **Fit all** frames the loaded tree. On short paths the control is called **Fit flow**. Load the next batch when more steps are available.
+- When the graph is too small to read, choose a row under **Key steps** to zoom to its location. Use **Fit all** to return with that step selected. The last step shown can belong to a different branch.
+- If the next call is unresolved, select the warning. The panel shows the expression, source line and what to check. Optional calls depend on the object or method being present.
 - Each step number identifies a position in the source traversal. Siblings may be alternatives, parallel calls or independent actions.
 - **Branches outside the main path** lists calls inside callbacks and error handlers. Select one to follow that specific path from the entry point. The adjacent line button opens the source. Use **Back to main path** to return.
 - The result type describes the handler's contract. A possible write describes an operation in the source. A successful HTTP response and a committed database transaction each require runtime evidence.
@@ -79,7 +81,7 @@ Atlas can locate settings in a named `useFactory` function or the `createClientO
 
 To find calls affected by a gRPC address change, open **Map → Service connections** and search for the key, for example `BOOKS_GRPC_URL`. Open a result and check **gRPC client configuration** for the application, file and line. If several apps use this client, check each deployment. The same key can point to different servers. Atlas reads the source expression without evaluating the factory or loading environment values.
 
-Choose **Unverified → Where to start** to group calls by client or setting. Open a group to see the calls affected. If Atlas finds a deployment setting, the card shows its location and, when available, the candidate project's revision. Check the selected branch if the receiver has no source files or the method is missing. Atlas compares the installed `.proto` files for possible grpc-js receivers. Check imported schemas and the runtime address separately.
+Choose **Unverified → Where to start** to group calls by client or setting and the reason for the gap. **Rules outside the current selection** lists the affected rule numbers in `.atlas/links.json`. Check the selected directories before editing a rule. For a missing gRPC service name, check the named export and installed package shown in the connection details. Open a group to see the calls affected. If Atlas finds a deployment setting, the card shows its location and, when available, the candidate project's revision. Check the selected branch if the receiver has no source files or the method is missing. Atlas compares the installed `.proto` files for possible grpc-js receivers. Check imported schemas and the runtime address separately.
 
 ### Which address did the client build?
 

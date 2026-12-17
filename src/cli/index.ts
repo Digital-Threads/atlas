@@ -134,6 +134,7 @@ program.command("scan")
             state==="missing_method" ? (russian?"метод не найден в этой ревизии":"method absent from scanned revision") :
             link.reason==="unverified_rpc_address" ? (russian?"проверить адрес сервера":"verify server address") :
             link.reason==="shared_sender" ? (russian?"несколько отправителей":"multiple senders") :
+            link.reason==="unknown_service" ? (russian?"не найдено имя сервиса":"service name missing") :
             link.reason==="unknown_sender" ? (russian?"неизвестен отправитель":"unknown sender") :
             link.review && !link.review.possibleEntries.length ? (russian?"нет совпадений в коде сервера":"no matching server code") :
             (russian?"проверить привязку":"check binding");
@@ -144,6 +145,9 @@ program.command("scan")
       const {localRules,proposals}=result.graph.workspace;
       if (localRules) console.log(".atlas/links.json ·",result.graph.workspace.environment,
         "·",localRules.bindings,"HTTP/RPC ·",localRules.channels,russian ? "каналов · пропущено" : "channels · skipped",localRules.skipped);
+      for(const rule of localRules?.ignored ?? []) console.log("  "+rule.kind+" #"+rule.number,
+        rule.reason==="moved" ? (russian ? "· путь проекта изменился" : "· project directory changed") :
+          (russian ? "· проект отсутствует в выборке" : "· project not selected"));
       if (proposals?.length) console.log((russian ? "Предложений по связям · " : "Suggested rules · ")+proposals.length+
         (russian ? ". Проверить без YAML → " : ". Review without YAML → ")+"atlas workspace setup");
       const conflicts=links.filter(l=>l.addressConflict);

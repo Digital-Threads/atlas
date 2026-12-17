@@ -1,4 +1,4 @@
-import type { GrpcConstant } from "../core/types.js";
+import type { GrpcConstant, WorkspaceSnapshot } from "../core/types.js";
 import { readGrpcDeclarations } from "./grpc-declarations.js";
 import { exclusions, type Excluded } from "../scanner/exclusions.js";
 import { lstat, readdir, readFile, realpath, stat } from "node:fs/promises";
@@ -67,7 +67,7 @@ interface Member {
 }
 
 export interface WorkspaceCheck {
-  localRules?: {bindings:number; channels:number; skipped:number};
+  localRules?: WorkspaceSnapshot["localRules"];
   id?: string;
   environment?: string;
   status: "ready" | "partial" | "invalid";

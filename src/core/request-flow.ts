@@ -12,7 +12,8 @@ export type FlowEvidence = {
   owner: string;
 };
 
-export type StepGuard = {kind:"then" | "else" | "continue" | "loop" | "join" | "try"; line:number; offset?:number};
+export type UnresolvedCall = {line:number; expression:string; reason:"dynamic"|"receiver"};
+export type StepGuard = {kind:"present" | "then" | "else" | "continue" | "loop" | "join" | "try"; line:number; offset?:number};
 type CallSite = {
   fields?:DataFields;
   parallelGroup?: number;
@@ -49,6 +50,7 @@ export type FlowStep = Omit<Action, "site" | "kind"> & {
   id: string;
   parent?: number;
   fields?:DataFields;
+  unresolvedCalls?: UnresolvedCall[];
   pathObservations?: number;
   actionIndex?: number;
   branch?: "callback" | "catch";
@@ -87,7 +89,7 @@ export interface RequestIndex {
   workspace?: ArchitectureGraph["workspace"];
   routes: Route[];
   background?: Route[];
-  methods: Record<string, { integrations?:IntegrationSite[]; rules?:CodeRule[]; file: string; line: number; code: string; helper?:true; transactions?:TransactionScope[]; actions: Action[] }>;
+  methods: Record<string, { unresolvedCalls?:UnresolvedCall[]; integrations?:IntegrationSite[]; rules?:CodeRule[]; file: string; line: number; code: string; helper?:true; transactions?:TransactionScope[]; actions: Action[] }>;
 }
 
 export interface RequestFlow {
@@ -268,7 +270,7 @@ export function buildRequestIndex(graph: ArchitectureGraph): RequestIndex {
       const pkg=site.module.split("/").slice(0,site.module.startsWith("@")?2:1).join("/");
       return {...site,version:versions.get((node.metadata?.projectId??"")+"|"+pkg)};
     });
-    methods[id] = { integrations,rules:node.metadata?.rules as CodeRule[]|undefined, ...(node.type==="function" ? {helper:true} : {}), transactions:node.metadata?.transactions as TransactionScope[]|undefined, file: node.sourceLocation.file, line: node.sourceLocation.startLine,
+    methods[id] = { unresolvedCalls:node.metadata?.unresolvedCalls as UnresolvedCall[]|undefined, integrations,rules:node.metadata?.rules as CodeRule[]|undefined, ...(node.type==="function" ? {helper:true} : {}), transactions:node.metadata?.transactions as TransactionScope[]|undefined, file: node.sourceLocation.file, line: node.sourceLocation.startLine,
       code: typeof node.metadata?.sourcePreview==="string" ? node.metadata.sourcePreview : "", actions: actions(node) };
   }
   const reviewMethods:NonNullable<RequestIndex["reviewMethods"]>=Object.create(null);
@@ -382,6 +384,10 @@ export function requestFlow(index: RequestIndex, routeId: string, limit = 80, ha
       warnings.add("missing_source");
       steps[parent].gap ??= {kind:"unresolved"};
       if (!method || gap?.kind!=="preview") return;
+    }
+    if (method.unresolvedCalls?.length) {
+      warnings.add("unresolved_call");
+      steps[parent].unresolvedCalls=method.unresolvedCalls;
     }
     if (stack.has(owner)) { steps[parent].cycle = true; warnings.add("cycle"); return; }
     stack.add(owner);

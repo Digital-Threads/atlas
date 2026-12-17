@@ -277,7 +277,8 @@ test("formatting keeps local service calls and ORM evidence without flattening d
       @Get() route(){return this
         .service
         .run()}
-      @Get("unrelated") unrelated(){this.service["run"]();this.factory().run()}
+      @Get("literal") literal(){this.service["run"]()}
+      @Get("unrelated") unrelated(key:string){this.service[key]();this.factory().run()}
     }
     @Injectable() class BookService {
       constructor(private prisma:PrismaService){}
@@ -291,7 +292,10 @@ test("formatting keeps local service calls and ORM evidence without flattening d
   const flow=requestFlow(index,route.id);
   assert.ok(flow.steps.some(s=>s.label==="BookService.run"));
   assert.equal(flow.steps.at(-1).kind,"read");
+  const literal=index.routes.find(r=>r.label.endsWith("/literal"));
+  assert.equal(requestFlow(index,literal.id).steps.at(-1).kind,"read");
   const other=index.routes.find(r=>r.label.endsWith("/unrelated"));
+  assert.ok(requestFlow(index,other.id).warnings.includes("unresolved_call"));
   assert.ok(!requestFlow(index,other.id).steps.some(s=>s.label==="BookService.run"));
 });
 

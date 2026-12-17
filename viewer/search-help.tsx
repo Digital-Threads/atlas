@@ -41,7 +41,7 @@ export function SearchHelp({page,move,terms,used,alias,save,items,focus}:{
   return <div className="search-help">
     {/^(карта|map)$/i.test(page.query?.trim()??"") && <Button variant="outline" onClick={()=>move({tab:"map",project:page.project})}>{msg("Открыть карту")}</Button>}
     {used && <div role="status">{msg("Близкие совпадения по запросу")} <strong>{used}</strong></div>}
-    {differentScope && <div>{msg("Проверьте проект и приложение у результата.")}</div>}
+    {differentScope && items[0]?.label!==items[1]?.label && <div>{msg("Проверьте проект и приложение у результата.")}</div>}
     {!!terms.length && <div>{terms.filter(term=>term!==used).map(term=><Button variant="outline" key={term}
       onClick={()=>{move({tab:"all",query:term,project:page.project});focus();}}>{term}</Button>)}</div>}
     {!items.length && <div>

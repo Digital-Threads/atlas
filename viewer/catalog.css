@@ -549,3 +549,9 @@ dialog.catalog {width:100vw;height:100dvh;max-height:100dvh;inset:0;border:0;bor
   .search-help :is(button.btn,input,summary),.scan-scope summary,.step-link :is(input,summary),.ia-workspace summary {min-height:44px}
   .search-help summary,.scan-scope summary,.step-link summary {padding-block:12px}
 }
+
+.lib-results .catalog-result[data-module] .catalog-project {
+  background:var(--active);color:var(--accent-text);margin:2px 0 0 8px;padding:3px 7px;
+  vertical-align:middle;overflow-wrap:anywhere;font-size:13px}
+.lib-results .catalog-result[data-module] strong {display:inline;vertical-align:middle}
+.lib-results .catalog-result[data-module] .module-summary {color:var(--ink);margin:4px 0 2px;font-weight:550}

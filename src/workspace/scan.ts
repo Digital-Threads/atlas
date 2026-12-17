@@ -49,7 +49,7 @@ async function checkSelection(options:Options) {
     bindings:rules?.bindings, channels:rules?.channels,
     projects:options.projects.map(({id,path})=>({id,path,grpcDeclarations:rules?.declarations.get(id)})),
   },options.ignore);
-  if (rules) check.localRules={bindings:check.bindings.length,channels:check.channels.length,skipped:rules.skipped};
+  if (rules) check.localRules={bindings:check.bindings.length,channels:check.channels.length,skipped:rules.skipped,ignored:rules.ignored};
   if(check.projects.some((p,i)=>p.root!==resolve(root,options.projects[i].path) ||
     !relative(root,p.root) || relative(root,p.root).startsWith(".."))) {
     throw new Error("A selected directory moved outside the scan root or became a symlink. Repeat atlas scan.");

@@ -46,6 +46,8 @@ test("Discovery groups domains, compares only known workflow paths and persists 
   assert.equal((await run()).metadata.cacheHit,true);
   const subset=(await run(members.filter(p=>p.id!=="orders"))).graph.workspace;
   assert.equal(subset.localRules.skipped,1);
+  assert.equal(subset.localRules.ignored[0].reason,"unselected");
+  assert.equal(subset.localRules.ignored[0].kind,"bindings");
   assert.ok(!subset.links.some(l=>l.handler));
   assert.equal((await run()).graph.workspace.revision,ws.revision);
   const saved=JSON.parse(await readFile(rules,"utf8"));

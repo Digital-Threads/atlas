@@ -511,3 +511,35 @@ details.analysis-scope p {font-size:13px;margin:0 0 10px}
 
 .request-advice > div {background:var(--active);border-radius:var(--button-radius);padding:10px;margin-bottom:8px;overflow-wrap:anywhere}
 .request-advice > div > strong {display:block;margin-bottom:6px;color:var(--ink);font-weight:550}
+
+.chain-drawing {position:absolute;inset:0}
+.chain-outline {position:absolute;inset:0 auto 0 0;overflow:auto;overscroll-behavior:contain;
+  background:var(--surface);border-right:1px solid var(--line);padding:8px}
+.chain-outline>div {display:flex;align-items:baseline;gap:5px;justify-content:space-between;
+  color:var(--ink);font-weight:650;font-size:13px;padding:3px 6px 7px}
+.chain-outline>div span {font-size:12px;font-weight:500;color:var(--muted)}
+.chain-outline .btn {width:100%;min-height:46px;padding:6px;display:flex;align-items:center;
+  gap:8px;white-space:normal;text-align:left;justify-content:flex-start}
+.chain-outline .btn b {min-width:25px;padding:5px 3px;background:var(--control-bg);border-radius:var(--badge-radius);
+  font-size:12px;text-align:center;color:var(--accent-text);font-variant-numeric:tabular-nums}
+.chain-outline .btn span {flex:1;min-width:0}
+.chain-outline .btn strong,.chain-outline .btn small {display:block;overflow-wrap:anywhere;line-height:1.25}
+.chain-outline .btn strong {font-size:13px}
+.chain-outline .btn small {font-size:12px;color:var(--muted);font-weight:500;margin-bottom:2px}
+.chain-outline .btn svg {flex:none;color:var(--accent-text)}
+.chain-outline .btn[aria-current] {background:var(--active);color:var(--accent-text)}
+.chain-outline .btn[aria-current] b {background:var(--accent);color:var(--on-accent)}
+.chain-marker {position:absolute;z-index:4;transform:translate(-50%,-50%);pointer-events:none;
+  min-width:22px;line-height:19px;padding:0 4px;box-shadow:0 1px 4px #162a481f;
+  border-radius:var(--badge-radius);font-size:12px;text-align:center;font-weight:650;
+  color:var(--accent-text);background:var(--surface);border:1px solid var(--accent)}
+.chain-marker[data-current=true] {color:var(--on-accent);background:var(--accent)}
+.canvas[data-detail=tiny] .chain-drawing[data-outline=true] .node-card b {visibility:hidden}
+.canvas[data-detail=tiny] .chain-drawing[data-outline=true] .react-flow__node-default:not(.selected) {
+  background:var(--control-bg);border-color:var(--edge)}
+.chain-drawing:has(.chain-marker) .node-card b {opacity:0}
+@container (max-width:475px) {
+  .chain-outline {padding:4px}
+  .chain-outline .btn {padding:4px;gap:5px}
+}
+.request-summary .unresolved-call {background:var(--inference-bg);color:var(--inference);overflow-wrap:anywhere}

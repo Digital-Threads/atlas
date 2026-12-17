@@ -311,6 +311,7 @@ export function resolveLinks(builder: GraphBuilder, check: WorkspaceCheck, locks
       link.review={from,configured:[...new Set(configured)].sort(),
         possibleEntries:possible.map(n=>n.id).sort(),
         importHint:hint && possible.length ? hint.module : undefined,
+        serviceImport:hint && !possible.length ? hint : undefined,
         operation:graphql && graphql.field && graphql.type ? graphql.type+"."+graphql.field : undefined,
         dynamic:target.protocol==="http" && target.dynamic && !target.configuredRoot || undefined,
         suffix:target.protocol==="http" && link.configuration && !target.dynamic ? target.path :

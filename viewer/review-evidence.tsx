@@ -11,7 +11,14 @@ export function ReviewReason({link}:{link:WorkspaceLink}) {
   const {reason,review}=link;
   if(!reason || review?.factories || (link.configuration && reason==="missing_binding"))return null;
   if(review?.deployment && reason!=="unknown_service" && !registrationIssue(link))return null;
-  return <p>{reasons[reason]}</p>;
+  return <>
+    {review?.serviceImport && reason==="unknown_service" && <div className="review-binding">
+      <strong>{msg("Найдите объявление сервиса")}</strong>
+      <code>{review.serviceImport.module} · {review.serviceImport.name}</code>
+      {msg("Проверьте экспорт константы в установленной версии пакета.")}
+    </div>}
+    <p>{reasons[reason]}</p>
+  </>;
 }
 
 const titles={
@@ -60,12 +67,23 @@ function address(link:WorkspaceLink) {
     (link.client.startsWith("env:") ? link.client.slice(4) : link.client);
 }
 
-export function ReviewGroups({links,select}:{links:WorkspaceLink[];select:(variable:string)=>void}){
+export function reviewKey(link:WorkspaceLink) {
+  return JSON.stringify([address(link),link.reason,link.protocol]);
+}
+function nextAction(link:WorkspaceLink) {
+  switch(link.reason) {
+    case "unknown_service":return msg("Найдите объявление сервиса");
+    case "missing_handler":return msg("Сверьте обработчик");
+    case "unknown_sender":case "shared_sender":return msg("Определите приложение-отправителя");
+    case "unverified_rpc_address":return msg("Сверьте адрес сервера");
+    case "missing_binding":return msg("Проверьте назначение клиента");
+  }
+}
+export function ReviewGroups({links,select}:{links:WorkspaceLink[];select:(variable:string,key:string)=>void}){
   const groups=new Map<string,WorkspaceLink[]>();
   for(const link of links) {
     if(!link.review || link.status!=="unresolved")continue;
-    const key=address(link);
-    if(!key)continue;
+    const key=reviewKey(link);
     const entries=groups.get(key)??[];
     entries.push(link);
     groups.set(key,entries);
@@ -74,12 +92,13 @@ export function ReviewGroups({links,select}:{links:WorkspaceLink[];select:(varia
   return <details className="review-groups" open={groups.size<=5}>
     <summary>{msg("С чего начать проверку")} · {groups.size}</summary>
     <p>{msg("Выберите настройку или клиент, чтобы увидеть связанные вызовы. Сверяйте адрес отдельно для каждого приложения.")}</p>
-    <div>{[...groups].sort((a,b)=>b[1].length-a[1].length).map(([name,items])=>{
+    <div>{[...groups].sort((a,b)=>b[1].length-a[1].length).map(([key,items])=>{
+      const name=address(items[0]);
       const projects=new Set(items.map(i=>i.source));
       const states=new Set(items.map(deploymentTitle));
       const title=states.size===1 && deploymentTitle(items[0]);
-      return <Button key={name} variant="outline" onClick={()=>select(name)}>
-        <span>{name}<small>{title || msg("Проектов ·")+" "+projects.size}</small></span>
+      return <Button key={key} variant="outline" onClick={()=>select(name,key)}>
+        <span>{name}<small>{title || nextAction(items[0]) || msg("Проектов ·")+" "+projects.size}</small></span>
         <small>{msg("Вызовов ·")} {items.length}</small>
       </Button>;
     })}</div>

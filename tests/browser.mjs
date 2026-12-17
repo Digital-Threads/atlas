@@ -1,4 +1,5 @@
 import { testDirectory } from "./temp.mjs";
+import { checkFlowClarity } from "./check-flow-clarity.mjs";
 import { checkBranchView } from "./check-branch-view.mjs";
 import { scanSource } from "./fixtures/scan-source.mjs";
 import { checkBranches } from "./check-branches.mjs";
@@ -57,6 +58,7 @@ try {
   }
   await checkScope(browser, out);
   await checkBranches(browser,out);
+  await checkFlowClarity(browser,out);
   await checkBranchView(browser,out);
   const calls=Array.from({length:330},(_,i)=>"this.record("+i+");").join("\n");
   const deep=await scanSource({"src/main.ts":`import { Controller, Get } from "@nestjs/common";

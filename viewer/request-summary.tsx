@@ -244,6 +244,10 @@ export function RequestSummary({steps,index,select,open,inspect,more,unloaded,ex
           <Icon name="file" size={14}/>{msg("Код")}
         </Button>
       </div> : null)}
+    {steps.flatMap((s,i)=>s.unresolvedCalls?.map((gap,j)=>
+      <Button key={i+"-"+j} className="summary-step unresolved-call" onClick={()=>select(i)}>
+        <span><small>{msg("Не удалось определить следующий вызов")} · {s.label}</small>{gap.expression} · L{gap.line}</span><Icon name="right"/>
+      </Button>)??[])}
     {!effect && contract?.lifecycle && <Lifecycle facts={contract.lifecycle} inspect={open}/>}
     {contract?.inputs.length ? <p>{msg("Тип входных данных")} · <strong>{contract.inputs.join(", ")}</strong></p> : null}
     {!contract?.lifecycle && contract?.checks.length ? <p>{msg("Декораторы метода")} · {contract.checks.join(", ")}</p> : null}
@@ -267,7 +271,7 @@ export function RequestSummary({steps,index,select,open,inspect,more,unloaded,ex
           <summary>{stepName(steps[list[0]])} · {steps[list[0]].label} × {list.length}</summary>
           {list.map(jump)}
         </details>)}
-    </details> : deferred.length || branches.length ? null : <p>{direct.length ? msg("Найдены вызовы, но чтение, запись и отправка данных не подтверждены.") :
+    </details> : deferred.length || branches.length || handler.unresolvedCalls?.length ? null : <p>{direct.length ? msg("Найдены вызовы, но чтение, запись и отправка данных не подтверждены.") :
       msg("За обработчиком нет распознанных вызовов. Проверьте его код.")}</p>}
     {!effect && <p className="summary-result">{contract?.result ? <>{contract.declared===false ? msg("Предполагаемый тип результата") : msg("Тип результата")} · <strong>{contract.result}</strong></> :
       msg("Тип результата не определён")}</p>}
