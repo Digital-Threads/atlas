@@ -1,12 +1,12 @@
+import { testDirectory } from "./temp.mjs";
 import assert from "node:assert/strict";
-import { cp, mkdtemp, readFile, rename, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { cp, readFile, rename, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import test from "node:test";
 import { buildRequestIndex, requestFlow, scanProject } from "../dist/index.js";
 
 async function fixture(name) {
-  const projectPath = await mkdtemp(resolve(tmpdir(), "atlas-request-"));
+  const projectPath = testDirectory("atlas-request-");
   await cp("tests/fixtures/" + name, projectPath, { recursive: true, filter: p => !p.endsWith(".atlas") });
   const { graph, outputPath } = await scanProject({ projectPath });
   const index = buildRequestIndex(graph);

@@ -1,13 +1,13 @@
+import { testDirectory } from "./temp.mjs";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { scanProject } from "../dist/index.js";
 import { duplicateRoutes } from "./fixtures/duplicate-routes.mjs";
 
 export async function checkScope(browser, out) {
-  const projectPath = await mkdtemp(resolve(tmpdir(), "atlas-apps-"));
+  const projectPath = testDirectory("atlas-apps-");
   const pkg = { name: "atlas-multi-app", dependencies: { "@nestjs/core": "11.0.0", "@nestjs/common": "11.0.0" } };
   for (const [name, text] of Object.entries({ "package.json": JSON.stringify(pkg), ...duplicateRoutes() })) {
     const file = resolve(projectPath, name);

@@ -1,9 +1,9 @@
+import { testDirectory } from "./temp.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
+import { readFile, readdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { tmpdir } from "node:os";
 import { scanProject, scanWorkspace } from "../dist/index.js";
 import { combined } from "./fixtures/combined.mjs";
 import { writeSources } from "./fixtures/scan-source.mjs";
@@ -11,7 +11,7 @@ import { writeSources } from "./fixtures/scan-source.mjs";
 const invoke = (...args) => spawnSync(process.execPath, [resolve("dist/cli/index.js"), "scan", ...args], { encoding:"utf8" });
 
 test("CLI omits excluded inputs, env values, commands, build args, probes and YAML excerpts", async () => {
-  const root = await mkdtemp(resolve(tmpdir(), "atlas private "));
+  const root = testDirectory("atlas private ");
   const marker = "PRIVATE_SENTINEL_365";
   const output = "custom output";
   await writeSources(root, {

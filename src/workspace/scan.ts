@@ -1,3 +1,4 @@
+import { explainDeployments } from "./deployment.js";
 import {directLocks, type WorkspaceLocks} from "./locks.js";
 import { checkoutCommit, verifyMember } from "./revision.js";
 import { exclusions } from "../scanner/exclusions.js";
@@ -220,6 +221,7 @@ async function compose(options:Options,scan:(opts:ScanOptions & {grpcConstants?:
   }
   workspace.links = resolveLinks(builder, check, locks, workspace.packages, schemas, cache,!!discoveryRoot);
   workspace.links.push(...resolveChannels(builder,check,workspace.issues,cache));
+  await explainDeployments(builder,check,workspace);
   if (discoveryRoot && workspace.links.some(l=>l.review)) {
     const proposals=await proposeLinks(builder,check,workspace.links);
     if (proposals.length) workspace.proposals=proposals;

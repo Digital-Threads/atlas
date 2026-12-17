@@ -1,13 +1,13 @@
+import { testDirectory } from "./temp.mjs";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
-import { tmpdir } from "node:os";
 import test from "node:test";
 import { buildRequestIndex, scanProject } from "../dist/index.js";
 import { roots, expected } from "./fixtures/workspace.mjs";
 
 test("workspace fixture keeps each single-root scan isolated even with identical paths and classes", async () => {
-  const parent = await mkdtemp(resolve(tmpdir(), "atlas-workspace-"));
+  const parent = testDirectory("atlas-workspace-");
   assert.equal(Object.keys(roots).length, expected.R38.projects);
   for (const [id, files] of Object.entries(roots)) {
     const pkg = JSON.stringify({ name: id, dependencies: { "@nestjs/core": "11.0.0", "@nestjs/common": "11.0.0" } });

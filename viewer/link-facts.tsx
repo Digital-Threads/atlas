@@ -1,10 +1,11 @@
+import {DeploymentEvidence,ProtoComparison,ReviewReason} from "./review-evidence";
 import { msg } from "./i18n";
 import type { CatalogIndex, Item } from "../src/core/impact";
 import type { WorkspaceLink } from "../src/core/types";
 import { useState } from "react";
 import { Button, Select } from "./ui";
 import { Icon } from "./icon";
-import { reasons, statuses } from "./labels";
+import { statuses } from "./labels";
 
 export function AddressSource({link,open}:{link:WorkspaceLink;open:(line:number)=>void}) {
   const review=link.review;
@@ -23,7 +24,16 @@ export function AddressSource({link,open}:{link:WorkspaceLink;open:(line:number)
       </small>)}
       <small>{msg("Приложение сервера")} · {link.automatic.listener.file} · L{link.automatic.listener.startLine}</small>
     </section>}
-    {review && !link.addressConflict && <section className="review-binding">
+    {!!link.grpcClients?.length && <section className="address-source">
+      <span><Icon name="config" size={16}/>{msg("Где настроен клиент gRPC")}</span>
+      {link.grpcClients.map((client,i)=><div key={i}>
+        <b>{client.app}</b>{client.variables.length>0 && <> · <code>{client.variables.join(", ")}</code></>}
+        <small>{client.file} · L{client.startLine}</small>
+      </div>)}
+      {link.applications?.fromApps && <small>{msg("Все отправители регистрируют один пакет и используют одинаковые ключи. Адреса в окружениях могут отличаться.")}</small>}
+    </section>}
+    <DeploymentEvidence link={link}/>
+    {review && !review.deployment && !link.addressConflict && <section className="review-binding">
       <span><Icon name="search" size={16}/>{msg("Что проверить")}</span>
       <code>{link.operation} · {link.client}</code>
       <div>{msg("Кто вызывает")} · {link.caller.split("method:").at(-1)}
@@ -147,7 +157,7 @@ export function LinkFacts({detail,catalog,visit,choose}: {
         const caller=catalog.nodes.get(detail.caller);
         if (caller) open(caller,line);
       }}/>
-      {detail.reason && !detail.review?.factories && !(detail.configuration && detail.reason==="missing_binding") && <p>{reasons[detail.reason]}</p>}
+      <ReviewReason link={detail}/>
       {!!detail.review?.possibleEntries.length && !detail.candidates?.length && <details className="lib-candidates">
         <summary>{msg("Совпадает операция, получатель не подтверждён")} · {detail.review.possibleEntries.length}</summary>
         {detail.review.factories && <p>{msg("У клиента и сервера совпала операция. Адрес и совместимость схем не подтверждены.")}</p>}
@@ -157,6 +167,7 @@ export function LinkFacts({detail,catalog,visit,choose}: {
           return candidate && <Button key={id} variant="outline" onClick={()=>open(candidate,candidate.line)}>
             <Icon name="file"/><span>{candidate.project} · {candidate.label}
               {detail.review?.factories && <small>{msg("Клиент")} · {detail.review.factories.client} → {msg("Сервер")} · {detail.review.factories.servers[id]}</small>}
+              <ProtoComparison link={detail} id={id}/>
               <small>{candidate.file} · L{candidate.line ?? "?"}</small></span>
           </Button>;
         })}
@@ -185,7 +196,9 @@ export function LinkFacts({detail,catalog,visit,choose}: {
 function HttpTrace({detail,catalog,open}:{
   detail:WorkspaceLink; catalog:CatalogIndex; open:(item:Item,line?:number)=>void;
 }) {
-  const {source,caller,handler,destination,site,server,collection,transportSite}=detail;
+  const {source,caller,handler,site,server,transportSite}=detail;
+  const collection=detail.collection ?? detail.review?.deployment?.collection;
+  const destination=detail.destination ?? (collection && detail.review?.deployment?.project);
   const method=catalog.nodes.get(caller);
   const transport=detail.transportMethod ? catalog.nodes.get(detail.transportMethod) : undefined;
   function step(title:string,at:WorkspaceLink["site"],item?:Item) {

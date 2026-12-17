@@ -1,6 +1,6 @@
+import { testDirectory } from "../temp.mjs";
 import assert from "node:assert/strict";
-import { rename, mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { rename, readFile, stat, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { build } from "esbuild";
@@ -13,7 +13,7 @@ import { exercise, frame, p95 } from "./exercise.mjs";
 const series=process.argv.includes("--series");
 const only = process.argv.find(s=>s.startsWith("--only="))?.slice(7);
 
-const dir = await mkdtemp(resolve(tmpdir(), "atlas-lab-"));
+const dir = testDirectory("atlas-lab-");
 const elk = new ELK();
 const engines = ["react", "canvas"];
 const { graph } = await scanProject({ projectPath: "tests/fixtures/nest-app", incremental: false, outputPath: resolve(dir, "input") });

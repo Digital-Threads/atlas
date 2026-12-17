@@ -123,7 +123,17 @@ export interface GrpcConstant extends SourceLocation {
   controller?:{name:string; methods:string[]; line:number};
 }
 
+export interface GrpcClientRegistration extends SourceLocation {
+  app:string;
+  client:string;
+  packages:string[];
+  variables:string[];
+  addressShape?:string;
+  factory?:string;
+}
+
 export interface WorkspaceLink {
+  grpcClients?:GrpcClientRegistration[];
   automatic?:{
     module:string;token:string;method:string;decorator?:boolean;listener:SourceLocation;
     senderEvidence?:SourceLocation & {label:string};
@@ -131,10 +141,16 @@ export interface WorkspaceLink {
   };
   review?: {
     from:string[]; configured:string[]; possibleEntries:string[]; importHint?:string;
+    deployment?:{
+      variable:string;sites:SourceLocation[];project?:string;commit?:string;
+      state:"outside"|"no_source"|"missing_method"|"candidate"|"uncertain";
+      collection?:WorkspaceLink["collection"];
+    };
+    protoFiles?:Record<string,"same"|"different">;
     factories?:{client:string;servers:Record<string,string>};
     suffix?:string; dynamic?:boolean; operation?:string;
   };
-  applications?: {from:string; to:string};
+  applications?: {from:string; to:string; fromApps?:never} | {from?:never;fromApps:string[];to:string};
   serviceDeclaration?: GrpcConstant;
   handlerDeclaration?: GrpcConstant;
   id: string;

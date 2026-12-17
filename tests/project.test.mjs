@@ -1,7 +1,7 @@
+import { testDirectory } from "./temp.mjs";
 import { readCatalog, readFlow } from "./fixtures/offline.mjs";
 import assert from "node:assert/strict";
-import { cp, mkdir, mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { cp, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -15,7 +15,7 @@ const fixture = resolve(here, "fixtures/nest-app");
 const cli = resolve(here, "../dist/cli/index.js");
 
 test("covers the complete NestJS MVP architecture surface", async () => {
-  const root = await mkdtemp(resolve(tmpdir(), "atlas-test-"));
+  const root = testDirectory("atlas-test-");
   const project = resolve(root, "project");
   await cp(fixture, project, { recursive: true });
   const progress = [];
@@ -277,10 +277,9 @@ test("covers the complete NestJS MVP architecture surface", async () => {
   assert.equal(cliReport.status, 0, cliReport.stderr);
   assert.match(await readFile(resolve(project, ".atlas/report.md"), "utf8"), /Atlas Architecture Report/);
 
-  const port = 44000 + (process.pid % 1000);
-  const viewerServer = spawn(process.execPath, [cli, "serve", "--path", project, "--port", String(port)], { stdio: ["ignore", "pipe", "pipe"] });
-  await waitForOutput(viewerServer, `http://localhost:${port}`);
+  const viewerServer = spawn(process.execPath, [cli, "serve", "--path", project, "--port", "0"], { stdio: ["ignore", "pipe", "pipe"] });
   try {
+    const port = await waitForViewerPort(viewerServer);
     const indexResponse = await fetch(`http://127.0.0.1:${port}/`);
     assert.equal(indexResponse.status, 200);
     assert.match(indexResponse.headers.get("content-type") ?? "", /text\/html/);
@@ -360,20 +359,22 @@ test("covers the complete NestJS MVP architecture surface", async () => {
   }
 });
 
-function waitForOutput(child, expected) {
+function waitForViewerPort(child) {
   return new Promise((resolvePromise, reject) => {
+    const expected = /Atlas viewer: http:\/\/localhost:([1-9]\d*)\r?\n/;
     let output = "";
     const timer = setTimeout(() => reject(new Error(`Timed out waiting for server output: ${output}`)), 10_000);
     const inspect = (chunk) => {
       output += chunk.toString();
-      if (!output.includes(expected)) return;
+      const match = output.match(expected);
+      if (!match) return;
       clearTimeout(timer);
-      resolvePromise();
+      resolvePromise(match[1]);
     };
     child.stdout.on("data", inspect);
     child.stderr.on("data", inspect);
     child.once("exit", (code) => {
-      if (!output.includes(expected)) {
+      if (!expected.test(output)) {
         clearTimeout(timer);
         reject(new Error(`Viewer server exited with ${code}: ${output}`));
       }
@@ -382,7 +383,7 @@ function waitForOutput(child, expected) {
 }
 
 test("handles unsupported projects and sensitive files without crashing or leaking values", async () => {
-  const project = await mkdtemp(resolve(tmpdir(), "atlas-plain-"));
+  const project = testDirectory("atlas-plain-");
   await mkdir(resolve(project, "src"), { recursive: true });
   await mkdir(resolve(project, "node_modules/hidden"), { recursive: true });
   await mkdir(resolve(project, ".worktrees/feature/src"), { recursive: true });
@@ -408,7 +409,7 @@ test("handles unsupported projects and sensitive files without crashing or leaki
 });
 
 test("uses a custom output directory across CLI, report, server, and MCP", async () => {
-  const project = await mkdtemp(resolve(tmpdir(), "atlas-custom-output-"));
+  const project = testDirectory("atlas-custom-output-");
   await mkdir(resolve(project, "src"), { recursive: true });
   await writeFile(resolve(project, "package.json"), JSON.stringify({ name: "custom-output-project" }));
   await writeFile(resolve(project, "src/index.ts"), "export const ready = true;\n");
@@ -424,10 +425,9 @@ test("uses a custom output directory across CLI, report, server, and MCP", async
   assert.equal(report.status, 0, report.stderr);
   assert.match(await readFile(resolve(project, output, "report.md"), "utf8"), /Atlas Architecture Report/);
 
-  const port = 45000 + (process.pid % 1000);
-  const server = spawn(process.execPath, [cli, "serve", "--path", project, "--output", output, "--port", String(port)], { stdio: ["ignore", "pipe", "pipe"] });
-  await waitForOutput(server, `http://localhost:${port}`);
+  const server = spawn(process.execPath, [cli, "serve", "--path", project, "--output", output, "--port", "0"], { stdio: ["ignore", "pipe", "pipe"] });
   try {
+    const port = await waitForViewerPort(server);
     assert.equal((await fetch(`http://127.0.0.1:${port}/`)).status, 200);
   } finally {
     server.kill();
@@ -471,7 +471,7 @@ test("identifies Atlas as a publishable Digital Threads package", async () => {
 });
 
 test("parent scans explain missing NestJS paths on cold and cached runs", async () => {
-  const root = await mkdtemp(resolve(tmpdir(), "atlas-parent-"));
+  const root = testDirectory("atlas-parent-");
   const service = resolve(root, "service");
   await mkdir(service);
   await writeFile(resolve(service, "package.json"), JSON.stringify({

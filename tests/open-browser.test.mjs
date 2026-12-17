@@ -1,7 +1,7 @@
+import { testDirectory } from "./temp.mjs";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import test from "node:test";
@@ -9,7 +9,7 @@ import test from "node:test";
 const linux = { skip: process.platform !== "linux" };
 
 async function viewer(folder = "project & tools") {
-  const bin = await mkdtemp(resolve(tmpdir(), "atlas-open-"));
+  const bin = testDirectory("atlas-open-");
   const path = resolve(bin, folder);
   const file = resolve(path, ".atlas/viewer/index.html");
   await mkdir(resolve(path, ".atlas/viewer"), { recursive: true });

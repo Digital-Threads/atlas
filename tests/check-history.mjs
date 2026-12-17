@@ -1,11 +1,11 @@
+import { testDirectory } from "./temp.mjs";
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { chromium } from "playwright";
 import { serveViewer, scanWorkspace } from "../dist/index.js";
 import { changes } from "./fixtures/data-history.mjs";
-import { mkdtemp, writeFile, mkdir } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { writeFile, mkdir } from "node:fs/promises";
 import { scanSource, writeSources } from "./fixtures/scan-source.mjs";
 
 export async function checkHistory(browser, out) {
@@ -112,7 +112,7 @@ export async function checkHistory(browser, out) {
 }
 
 async function checkWorkspace(browser) {
-  const dir=await mkdtemp(resolve(tmpdir(),"atlas-history-"));
+  const dir=testDirectory("atlas-history-");
   const workspace=resolve(dir,"atlas.workspace.yaml");
   const projects=["east","west","empty"].map(id=>({id,path:"./"+id}));
   for(const {id} of projects) await writeSources(resolve(dir,id),id==="empty" ? {"src/index.ts":"export const value=1;"} : changes);

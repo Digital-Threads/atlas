@@ -2,7 +2,7 @@ import { catalogEdgeId } from "../core/catalog-id.js";
 import { gzipSync } from "node:zlib";
 import { createHash } from "node:crypto";
 import { hasProjectPreviews, previewFiles, writePreviews } from "./methods.js";
-import { publish } from "./publish.js";
+import { linkOrCopy, publish } from "./publish.js";
 import { access, copyFile, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,6 +10,18 @@ import type { ArchitectureGraph, ArchitectureRisk, ScanMetadata } from "../core/
 import { buildRequestIndex, requestFlow } from "../core/request-flow.js";
 import { buildCatalog } from "../core/impact.js";
 import { generateReport } from "./report.js";
+
+// The combined workspace owns the report and viewer. Member directories
+// need only the three inputs consumed by loadCachedAnalysis on the next scan.
+export async function writeMemberCache(
+  outputPath: string, graph: ArchitectureGraph, metadata: ScanMetadata, risks: ArchitectureRisk[],
+) {
+  await publish(outputPath, async stage => {
+    await writeFile(resolve(stage, "graph.json"), JSON.stringify(graph));
+    await writeFile(resolve(stage, "risks.json"), JSON.stringify(risks));
+    await writeFile(resolve(stage, "metadata.json"), JSON.stringify(metadata));
+  });
+}
 
 export async function writeOutputs(
   outputPath: string,
@@ -26,7 +38,7 @@ export async function writeOutputs(
     await writeFile(resolve(stage, "metadata.json"),JSON.stringify(metadata,null,2) + "\n");
     await writeFile(resolve(stage, "risks.json"),JSON.stringify(risks,null,2) + "\n");
     await writeFile(resolve(stage, "report.md"),generateReport(graph,risks));
-    await copyFile(resolve(stage,"graph.json"),resolve(viewer,"graph.json"));
+    await linkOrCopy(resolve(stage,"graph.json"),resolve(viewer,"graph.json"));
     await writeViewer(viewer, graph);
     await verify?.();
   });
@@ -116,7 +128,7 @@ async function writeViewer(viewer: string, graph: ArchitectureGraph) {
 }
 
 export async function getViewerFingerprint(): Promise<string> {
-  const hash = createHash("sha256");
+  const hash = createHash("sha256").update("shared-graph-v1");
   for (const [file, path] of Object.entries(await viewerFiles())) {
     hash.update(file);
     hash.update(await readFile(path));

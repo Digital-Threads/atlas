@@ -1,3 +1,4 @@
+import {createHash} from "node:crypto";
 import type { Excluded } from "../scanner/exclusions.js";
 import { lstat, readFile, readlink } from "node:fs/promises";
 import { resolve, toNamespacedPath } from "node:path";
@@ -53,15 +54,20 @@ export async function readClientSchemas(builder:GraphBuilder, check:WorkspaceChe
     if (!installed) continue;
     const local=new GraphBuilder();
     const files=new Set<string>();
+    const digests=new Map<string,string>();
     for (const n of builder.nodes.values()) {
       if (n.type!=="file" || n.metadata?.projectId!==binding.definitions || !n.file?.endsWith(".proto")) continue;
       const path=n.file.slice(binding.definitions.length+1);
       const contents=await installed.read(path);
       if (contents===undefined) continue;
       files.add(n.file);
-      parseProto(local,source+"/node_modules/"+name+"/"+path,contents);
+      const file=source+"/node_modules/"+name+"/"+path;
+      parseProto(local,file,contents);
+      digests.set(file,createHash("sha256").update(contents).digest("hex"));
     }
-    schemas.set(key,{version:installed.version,operations:[...local.nodes.values()].filter(n=>n.type==="rpc_contract"),files});
+    const operations=[...local.nodes.values()].filter(n=>n.type==="rpc_contract");
+    for(const op of operations)if(op.file)op.metadata!.protoDigest=digests.get(op.file);
+    schemas.set(key,{version:installed.version,operations,files});
   }
   return schemas;
 }

@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import { spawn, spawnSync } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
-import { createServer } from "node:net";
 import { delimiter, resolve } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import test from "node:test";
@@ -28,18 +27,14 @@ test("W08 · serve and open resolve the manifest output and guard a different sn
     }
     assert.equal(await readFile(resolve(dir,"opened"),"utf8"),resolve(folder,"viewer/system.html"));
   }
-  const probe=createServer();
-  probe.listen(0,"127.0.0.1");
-  await once(probe,"listening");
-  const {port}=probe.address();
-  await new Promise(resolve=>probe.close(resolve));
   const headless = process.platform === "linux";
-  const server=spawn(process.execPath,[cli,"serve",...args,"--port",String(port),...(headless ? ["--open"] : [])],{
+  const server=spawn(process.execPath,[cli,"serve",...args,"--port","0",...(headless ? ["--open"] : [])],{
     stdio:["ignore","pipe","pipe"], env:headless ? {...process.env,PATH:folder} : process.env,
   });
   try {
     const [line]=await once(server.stdout,"data",{signal:AbortSignal.timeout(8000)});
-    assert.ok(line.toString().includes("localhost:"+port));
+    const port=line.toString().match(/localhost:([1-9]\d*)/u)?.[1];
+    assert.ok(port);
     if (headless) {
       const [message] = await once(server.stderr,"data",{signal:AbortSignal.timeout(8000)});
       assert.ok(message.toString().includes("Open http://localhost:" + port + " manually."));

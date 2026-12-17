@@ -1,10 +1,12 @@
+import { factoryClient } from "./grpc-clients.js";
+import { memberExpression } from "./member-expression.js";
 import { resolve } from "node:path";
 import { ts, Node, SyntaxKind, VariableDeclarationKind, type CallExpression, type MethodDeclaration, type SourceFile, type ClassDeclaration } from "ts-morph";
 
 import type { GrpcConstant } from "../core/types.js";
 import { strings } from "./nest-operations.js";
 
-type Binding = { client: string; service: string; unknownService?: boolean; importHint?:{module:string;name:string}; declaration?: GrpcConstant };
+type Binding = { factory?:string; client: string; service: string; unknownService?: boolean; importHint?:{module:string;name:string}; declaration?: GrpcConstant };
 export type ServiceNames = Map<string,GrpcConstant[]>;
 
 export function grpcService(node:Node|undefined, files:Files, names:ServiceNames) {
@@ -94,7 +96,7 @@ export function controllerHints(owner:ClassDeclaration) {
 }
 
 function readService(call: CallExpression, tokens: Map<string,string>, files: Files, names:ServiceNames): Binding | undefined {
-  const property = call.getExpression().getText().match(/^this\.([\w$]+)\.getService$/);
+  const property = memberExpression(call.getExpression()).match(/^this\.([\w$]+)\.getService$/);
   const [arg] = call.getArguments();
   if (!property || !arg) return;
   const client = tokens.get(property[1]) ?? property[1];
@@ -115,23 +117,16 @@ function fieldServices(owner: ClassDeclaration, tokens: Map<string,string>, file
     if (!param.isParameterProperty() || !param.isReadonly()) continue;
     const type=param.getTypeNode();
     if (!type || !Node.isTypeReference(type) || !/GrpcClient$/.test(type.getText())) continue;
-    const symbol=type.getTypeName().getSymbol();
-    const decl=(symbol?.getAliasedSymbol() ?? symbol)?.getDeclarations();
-    if (decl?.length!==1 || !Node.isClassDeclaration(decl[0]) || !files.has(decl[0].getSourceFile())) continue;
-    if (decl[0].getMembers().length) continue;
-    const base=decl[0].getExtends()?.getExpression();
-    if (!base || !Node.isCallExpression(base) || base.getArguments().length!==1) continue;
-    const refs=base.getExpression().getSymbol()?.getDeclarations();
-    if (refs?.length!==1 || !Node.isImportSpecifier(refs[0]) || refs[0].getName()!=="CreateGrpcClient" ||
-        !/(?:^|[/-])grpc$/.test(refs[0].getImportDeclaration().getModuleSpecifierValue())) continue;
-    const arg=base.getArguments()[0];
+    const factory=factoryClient(type.getTypeName(),files);
+    if(!factory)continue;
+    const {arg}=factory;
     const service=grpcService(arg,files,names);
     const client=type.getText();
     if (!service && (!Node.isIdentifier(arg) || !arg.getText().endsWith("_SERVICE_NAME"))) continue;
     const value=service ?? {service:arg.getText(),unknownService:true,importHint:importHint(arg)};
-    result.set(param.getName(),{client,...value});
+    result.set(param.getName(),{client,factory:factory.id,...value});
   }
-  if (!owner.getText().includes(".getService") && !result.size) return result;
+  if (!owner.getText().includes("getService") && !result.size) return result;
   const seen = new Set<string>(result.keys());
   const assign = (name: string, node: Node) => {
     const binding = Node.isCallExpression(node) && readService(node,tokens,files,names);
@@ -146,7 +141,7 @@ function fieldServices(owner: ClassDeclaration, tokens: Map<string,string>, file
   for (const expr of owner.getDescendantsOfKind(SyntaxKind.BinaryExpression)) {
     if (expr.getOperatorToken().getKind() !== SyntaxKind.EqualsToken ||
         expr.getFirstAncestorByKind(SyntaxKind.ClassDeclaration) !== owner) continue;
-    const receiver = expr.getLeft().getText().match(/^this\.([\w$]+)$/);
+    const receiver = memberExpression(expr.getLeft()).match(/^this\.([\w$]+)$/);
     if (receiver) assign(receiver[1],expr.getRight());
   }
   return result;
@@ -169,7 +164,7 @@ export function grpcCalls(method: MethodDeclaration, tokens: Map<string, string>
       if (service) bindings.set(variable, service);
       continue;
     }
-    const field = receiver.getText().match(/^this\.([\w$]+)$/);
+    const field = memberExpression(receiver).match(/^this\.([\w$]+)$/);
     const original = Node.isIdentifier(receiver) && bindings.size
       ? call.getFirstAncestorByKind(SyntaxKind.Block)?.getVariableDeclaration(receiver.getText()) : undefined;
     const binding = field ? properties.get(field[1]) : original && bindings.get(original);

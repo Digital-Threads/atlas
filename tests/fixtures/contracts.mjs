@@ -1,10 +1,10 @@
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { testDirectory } from "../temp.mjs";
+import { writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { tmpdir } from "node:os";
 import { writeSources } from "./scan-source.mjs";
 
 export async function contracts() {
-  const dir = await mkdtemp(resolve(tmpdir(), "atlas-packages-"));
+  const dir = testDirectory("atlas-packages-");
   const source = resolve(dir,"contract");
   const consumer = resolve(dir,"backend");
   const version = v => writeSources(source, {

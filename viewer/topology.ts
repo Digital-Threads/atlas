@@ -19,6 +19,7 @@ export interface Connection {
 export function serviceTitle(link:WorkspaceLink) {
   const apps=link.applications;
   if (!apps) return link.source+" → "+(link.destination ?? link.client);
+  if(apps.fromApps)return apps.fromApps.join(", ")+" → "+apps.to;
   return apps.from===apps.to ? (msg("Внутри")+" ")+apps.from : apps.from+" → "+apps.to;
 }
 
@@ -39,7 +40,7 @@ export function serviceLinks(workspace: WorkspaceSnapshot, focus: string): Conne
     const apps=link.applications;
     return {
       id:link.id, incoming, peer:apps?.to ?? peer ?? link.client, link,
-      group:apps ? ["apps",apps.from,apps.to,link.status].join(":") :
+      group:apps ? ["apps",apps.fromApps?.join(",")??apps.from,apps.to,link.status].join(":") :
         [incoming ? "in" : "out", link.status, peer ?? link.client].join(":"),
       kind:protocols[link.protocol], caption:link.channel?.group ?? link.operation, uncertain:link.status !== "linked",
     };
@@ -75,7 +76,7 @@ export function groupsOf(links:Connection[]) {
   const pairs=new Map<string,Connection[][]>();
   for (const group of groups.values()) {
     const apps=group[0].link?.applications;
-    const key=apps ? ["apps",apps.from,apps.to].join(":") : group[0].group;
+    const key=apps ? ["apps",apps.fromApps?.join(",")??apps.from,apps.to].join(":") : group[0].group;
     const pair=pairs.get(key) ?? [];
     pair.push(group);
     pairs.set(key,pair);

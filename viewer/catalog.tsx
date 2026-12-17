@@ -702,7 +702,7 @@ function Overview({ index, items, page, move, visit, choose, catalog, openSearch
   const scoped = workspace?.links.filter(l => !page.project || involvesProject(l,page.project)) ?? [];
   const needle = page.match?.trim().toLowerCase();
   const links = scoped.filter(l => (!page.status || l.status === page.status) &&
-    (!needle || [l.operation, l.caller, l.addressConflict?.operation, l.addressConflict?.site.file, l.configuration?.variable, l.source, l.destination, l.applications?.from, l.applications?.to, l.client, l.channel?.group, l.channel?.cluster, l.site.file, l.server?.file].some(s => s?.toLowerCase().includes(needle))));
+    (!needle || [l.operation, l.caller, l.addressConflict?.operation, l.addressConflict?.site.file, l.configuration?.variable, l.source, l.destination, l.applications?.from, l.applications?.fromApps?.join(" "), l.applications?.to, l.client, l.channel?.group, l.channel?.cluster, l.site.file, l.server?.file, l.grpcClients?.flatMap(c=>[c.file,...c.variables]).join(" ")].some(s => s?.toLowerCase().includes(needle))));
   const packages = workspace?.packages?.filter(p => !page.project || [p.consumer,p.provider].includes(page.project)) ?? [];
   const scopedItems = useMemo(() => page.app ? items.filter(n => inScope(n, {appId:page.app})) : items, [items,page.app]);
   const counts = useMemo(() => countByType(scopedItems), [scopedItems]);
@@ -816,7 +816,7 @@ function Overview({ index, items, page, move, visit, choose, catalog, openSearch
               : msg("Выберите связь, чтобы проверить, где заканчивается путь.")}</p>}</div>
           </div>}
           {(scoped.length > 6 || scoped.some(l => l.status !== "linked")) && <div className="lib-link-filter">
-            <label><Icon name="search"/><input type="search" placeholder={msg("Метод, клиент или файл")} aria-label={msg("Поиск связи")}
+            <label><Icon name="search"/><input type="search" placeholder={msg("Метод, файл, клиент или переменная")} aria-label={msg("Поиск связи")}
               value={page.match ?? ""} onChange={e => move({...page,link:undefined,match:e.target.value},!!page.match)}/></label>
             <Select label={msg("Статус связи")} value={page.status ?? ""} onChange={e => move({...page,link:undefined,status:e.target.value})}>
               <option value="">{msg("Все статусы")}</option>
@@ -903,7 +903,7 @@ function Network({ detail, links, select, catalog, choose, visit, workspaceLinks
   };
   return <>
     <div className="lib-wire" tabIndex={-1} ref={card}>
-      <Button onClick={() => jump(detail.caller)}><Icon name="call"/>{detail.applications?.from ?? detail.source}<small>{detail.outbox?msg("Запись"):msg("Источник")}</small></Button>
+      <Button onClick={() => jump(detail.caller)}><Icon name="call"/>{detail.applications?.fromApps?.join(", ") ?? detail.applications?.from ?? detail.source}<small>{detail.outbox?msg("Запись"):msg("Источник")}</small></Button>
       <div><span>{protocols[detail.protocol]}</span><i className={detail.status}/></div>
       <Button disabled={!detail.handler} onClick={() => jump(detail.handler)}><Icon name="handler"/>
         {detail.applications?.to ?? detail.destination ?? detail.client}<small>{detail.outbox?msg("Отправитель"):detail.handler ? msg("Получатель") : detail.destination ? msg("Из настроек") : msg("Адрес из кода")}</small></Button>

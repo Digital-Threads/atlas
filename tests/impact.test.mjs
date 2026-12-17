@@ -1,12 +1,12 @@
+import { testDirectory } from "./temp.mjs";
 import assert from "node:assert/strict";
-import { cp, mkdtemp, readFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { cp, readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import test from "node:test";
 import { buildCatalog, indexCatalog, getImpact, impactMarkdown, scanProject, GraphBuilder } from "../dist/index.js";
 
 test("impact retains reads, writes and related test imports, without following a foreign key", async () => {
-  const projectPath = await mkdtemp(resolve(tmpdir(), "atlas-impact-"));
+  const projectPath = testDirectory("atlas-impact-");
   await cp("tests/fixtures/nest-app", projectPath, { recursive: true, filter: p => !p.endsWith(".atlas") });
   const { graph, outputPath } = await scanProject({ projectPath });
   const index = indexCatalog(buildCatalog(graph));

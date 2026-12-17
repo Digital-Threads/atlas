@@ -121,16 +121,17 @@ async function installedDeclarations(root:string,specifier:string,excluded:Exclu
   const source=ts.createSourceFile(file,text,ts.ScriptTarget.Latest);
   const exported=new Set<string>();
   for (const stmt of source.statements) {
-    if (!ts.isExportDeclaration(stmt) || stmt.moduleSpecifier || !stmt.exportClause ||
+    if (!ts.isExportDeclaration(stmt) || stmt.isTypeOnly || stmt.moduleSpecifier || !stmt.exportClause ||
         !ts.isNamedExports(stmt.exportClause)) continue;
-    for (const e of stmt.exportClause.elements) if (!e.propertyName) exported.add(e.name.text);
+    for (const e of stmt.exportClause.elements) if (!e.propertyName && !e.isTypeOnly) exported.add(e.name.text);
   }
   const handlers=unaryRegistrations(source,exported);
   const constants:GrpcConstant[]=[];
   for(const stmt of source.statements) {
     if (!ts.isVariableStatement(stmt) || !(stmt.declarationList.flags & ts.NodeFlags.Const)) continue;
+    const direct=stmt.modifiers?.some(m=>m.kind===ts.SyntaxKind.ExportKeyword);
     for (const decl of stmt.declarationList.declarations) {
-      if (!ts.isIdentifier(decl.name) || !exported.has(decl.name.text) ||
+      if (!ts.isIdentifier(decl.name) || (!direct && !exported.has(decl.name.text)) ||
           !/^[A-Z][A-Z0-9_]*_SERVICE_NAME$/.test(decl.name.text) || !decl.initializer ||
           !ts.isStringLiteral(decl.initializer) || !/^[a-zA-Z_]\w*$/.test(decl.initializer.text)) continue;
       const service=decl.initializer.text;

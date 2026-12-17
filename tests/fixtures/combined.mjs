@@ -1,11 +1,11 @@
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { testDirectory } from "../temp.mjs";
+import { writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { tmpdir } from "node:os";
 import { roots } from "./workspace.mjs";
 import { writeSources } from "./scan-source.mjs";
 
 export async function combined(path) {
-  const dir = path ?? await mkdtemp(resolve(tmpdir(), "atlas-combined-"));
+  const dir = path ?? testDirectory("atlas-combined-");
   for (const [id, files] of Object.entries(roots)) await writeSources(resolve(dir, id), files);
   const manifest = {
     version: 1, id: "shop", environment: "local",

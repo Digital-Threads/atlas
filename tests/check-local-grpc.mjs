@@ -1,6 +1,6 @@
+import { testDirectory } from "./temp.mjs";
 import assert from "node:assert/strict";
-import { mkdtemp, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { scanWorkspace } from "../dist/index.js";
@@ -8,7 +8,7 @@ import { writeSources } from "./fixtures/scan-source.mjs";
 import { roots } from "./fixtures/workspace.mjs";
 
 export async function checkLocalGrpc(browser) {
-  const root=await mkdtemp(resolve(tmpdir(),"atlas-local-grpc-"));
+  const root=testDirectory("atlas-local-grpc-");
   const workspace=resolve(root,"atlas.workspace.yaml");
   const key='import { CATALOG_SERVICE_NAME } from "../../../gen/catalog";\n';
   const gateway=roots.gateway["src/main.ts"].replace('"Catalog"','CATALOG_SERVICE_NAME')

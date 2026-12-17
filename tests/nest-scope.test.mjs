@@ -1,16 +1,16 @@
+import { testDirectory } from "./temp.mjs";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { duplicateRoutes } from "./fixtures/duplicate-routes.mjs";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import test from "node:test";
 import { buildRequestIndex, requestFlow, scanProject } from "../dist/index.js";
 import { smallCases } from "./fixtures/analyzer-cases.mjs";
 
 async function scan(files) {
-  const projectPath = await mkdtemp(resolve(tmpdir(), "atlas-scopes-"));
+  const projectPath = testDirectory("atlas-scopes-");
   const pkg = JSON.stringify({ name: "scopes", dependencies: { "@nestjs/core": "11", "@nestjs/common": "11" } });
   for (const [file, text] of Object.entries({ "package.json": pkg, ...files })) {
     const path = resolve(projectPath, file);

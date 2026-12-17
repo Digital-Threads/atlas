@@ -1,3 +1,4 @@
+import {ProtoComparison,ReviewReason} from "./review-evidence";
 import { applicationLabel } from "./application-label";
 import { serviceTitle } from "./topology";
 import { fieldText } from "./data-fields";
@@ -15,7 +16,7 @@ import { batchSize } from "./request-settings";
 import { AddressSource, ContractVersion } from "./link-facts";
 import { rememberCatalog, readTrail, trailState, returnToOrigin, type Origin } from "./history";
 import { Graphic } from "./graphic";
-import { reasons, kinds } from "./labels";
+import { kinds } from "./labels";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { requestEntry, requestChoices, requestFlow, type FlowStep, type RequestIndex } from "../src/core/request-flow";
@@ -656,9 +657,9 @@ function Explorer({ index, initial, appearance }: {
           {step.remote.endpoint && <p>{msg("Схема GraphQL ·")+" "}{step.remote.client}{step.remote.endpoint}</p>}
           {step.remote.rewrite && <p>{msg("На сервере после замены префикса ·")+" "}{step.remote.rewrite.path}</p>}
           <AddressSource link={step.remote} open={line=>browse({tab:"all",id:step.remote?.caller,line:String(line)})}/>
-          {step.remote.reason && !step.remote.review?.factories && !(step.remote.configuration && step.remote.reason==="missing_binding") && <p>{reasons[step.remote.reason]}</p>}
+          <ReviewReason link={step.remote}/>
           {step.remote.status!=="linked" && step.remote.protocol==="grpc" && <>
-            <p>{msg("В снимке нет подтверждённого обработчика gRPC. Проверьте, включены ли исходники сервера, и сверьте пакет, сервис и метод. Совпадения имени недостаточно.")}</p>
+            {!step.remote.review?.deployment && <p>{msg("В снимке нет подтверждённого обработчика gRPC. Проверьте, включены ли исходники сервера, и сверьте пакет, сервис и метод. Совпадения имени недостаточно.")}</p>}
             {step.remote.reason!=="shared_sender" && step.remote.review && step.remote.review.from.length>1 && <p>{msg("Этот код вызывают несколько приложений. Проверьте адрес клиента отдельно для каждого приложения.")}</p>}
             {!!step.remote.review?.possibleEntries.length && <div className="contract-candidates rpc-review">
               <strong>{msg("Возможные обработчики")}</strong>
@@ -668,6 +669,7 @@ function Explorer({ index, initial, appearance }: {
                 const factory=step.remote?.review?.factories;
                 if(method && factory?.servers[id])return <div key={id}>
                   <p>{msg("У клиента и сервера совпала операция. Адрес и совместимость схем не подтверждены.")}</p>
+                  <ProtoComparison link={step.remote} id={id}/>
                   <small>{msg("Клиент")} · {factory.client} → {msg("Сервер")} · {factory.servers[id]}</small>
                   <Button variant="outline" onClick={()=>go({route:id,step:1})}><span>{method.label}
                     <small>{method.file} · L{method.line}</small></span><Icon name="right"/></Button>

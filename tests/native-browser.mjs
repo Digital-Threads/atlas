@@ -8,6 +8,7 @@ import { resolve } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { chromium } from "playwright";
+import { serveViewer } from "../dist/index.js";
 import { scanSource } from "./fixtures/scan-source.mjs";
 import { scaleSources } from "./fixtures/scale.mjs";
 import { branching } from "./fixtures/branching.mjs";
@@ -21,9 +22,14 @@ if(arg>=0)assert.ok(log,"Missing path to Orca debug file");
 const browser=await chromium.launch({headless:false,executablePath:process.env.ATLAS_CHROMIUM_PATH,
   args:["--force-renderer-accessibility","--window-size=1280,807","--window-position=0,0","--disable-background-networking"]});
 const page=await browser.newPage({locale:"ru-RU",viewport:null,offline:true,reducedMotion:"reduce"});
+// Chromium can reset zoom for file: URLs on a fragment or history change.
+// Exercise persistent 200% zoom using the CLI's stable loopback origin.
+// The generated examples below still exercise offline file navigation.
+const server=await serveViewer(resolve("public/demo"),0);
+const base="http://127.0.0.1:"+server.address().port+"/";
 const errors=[];
 page.on("pageerror",e=>errors.push(e.message));
-page.on("request",r=>{if(!r.url().startsWith("file:"))errors.push("nonlocal request");});
+page.on("request",r=>{if(!r.url().startsWith("file:") && !r.url().startsWith(base))errors.push("nonlocal request");});
 page.setDefaultTimeout(6000);
 const button=name=>page.getByRole("button",{name,exact:true});
 const key=async (combo,ms=log?260:65)=>{
@@ -82,7 +88,9 @@ async function checkSpeech(){
 }
 
 try{
-  await page.goto(pathToFileURL(resolve("public/demo/flow.html")).href+"#route=route:POST:/api/users&step=0");
+  await page.context().route("**/*",route=>route.request().url().startsWith(base)?route.continue():route.abort());
+  await page.context().setOffline(false);
+  await page.goto(base+"flow.html#route=route:POST:/api/users&step=0");
   await page.locator(".steps").waitFor();
   await page.bringToFront();
   await wait(log?1000:250);
@@ -160,9 +168,9 @@ try{
   await hear("Таблица drizzle_events");
   await key("Escape");
   assert.ok(await focused(overview));
-  // Chromium can also reset file: zoom during native history traversal.
-  // Reapply it with the keyboard and verify the same dimensions and DPR.
-  assert.deepEqual(await doubleZoom(),zoom);
+  assert.deepEqual(await size(),zoom);
+  await page.context().setOffline(true);
+  await page.context().unroute("**/*");
 
   await page.emulateMedia({forcedColors:"active",reducedMotion:"reduce"});
   const example=async (files,file)=>{
@@ -262,5 +270,5 @@ try{
   console.error(await size(),await page.evaluate(()=>document.activeElement.outerHTML.slice(0,140)));
   await page.screenshot({path:resolve(out,"native-failure.png")});
   throw e;
-}finally{await browser.close();}
+}finally{server.close();await browser.close();}
 await checkSpeech();

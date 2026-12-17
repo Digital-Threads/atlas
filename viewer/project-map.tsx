@@ -1,3 +1,4 @@
+import {deploymentTitle,registrationIssue,ReviewGroups} from "./review-evidence";
 import { msg, locale } from "./i18n";
 import { callSite, serviceTitle, involvesProject } from "./topology";
 import { RequestPreview } from "./request-preview";
@@ -118,6 +119,7 @@ export function MessageMatches({catalog,links,move,compact=false,project}:{
 }
 
 const reviewLabels={
+  grpc_registration:msg("gRPC · проверить регистрацию клиента"),
   unverified_rpc_address:msg("gRPC · проверить адрес сервера"),
   unknown_sender:msg("gRPC · неизвестен отправитель"),
   shared_sender:msg("gRPC · несколько отправителей"),
@@ -132,12 +134,14 @@ function reviewGroup(link:WorkspaceLink):keyof typeof reviewLabels | undefined {
     if(/^[a-z0-9.-]+\.[a-z][a-z0-9-]*$/i.test(link.client))return "http_domain";
   }
   if(link.protocol!=="grpc")return;
+  if(registrationIssue(link))return "grpc_registration";
   if(link.reason==="unverified_rpc_address" || link.reason==="unknown_sender" || link.reason==="shared_sender")return link.reason;
   if(link.review && !link.review.possibleEntries.length)return "grpc_handler";
 }
 function callStatus(link:WorkspaceLink) {
   const group=reviewGroup(link);
-  return group ? reviewLabels[group] : link.automatic?msg("Найдено автоматически по коду"):statuses[link.status];
+  if(group==="grpc_registration")return reviewLabels[group];
+  return deploymentTitle(link) || (group ? reviewLabels[group] : link.automatic?msg("Найдено автоматически по коду"):statuses[link.status]);
 }
 
 export function CallList({workspace,page,move}:{workspace:WorkspaceSnapshot;page:Page;move:Move}) {
@@ -152,7 +156,7 @@ export function CallList({workspace,page,move}:{workspace:WorkspaceSnapshot;page
   }
   const matches=scope.filter(l=>(!page.status || (page.status==="automatic"?!!l.automatic:
     page.status===l.status || page.status===reviewGroup(l))) &&
-    (!term || [serviceTitle(l),l.caller,l.operation,l.client,l.site.file,l.server?.file,l.channel?.group]
+    (!term || [serviceTitle(l),l.caller,l.operation,l.client,l.site.file,l.server?.file,l.channel?.group,l.review?.deployment?.project,l.configuration?.variable,l.grpcClients?.flatMap(c=>[c.file,...c.variables]).join(" ")]
       .some(label=>label?.toLowerCase().includes(term))));
   const max=Math.max(30,Number(page.at)||0);
   return <section className="call-list lib-content">
@@ -160,7 +164,7 @@ export function CallList({workspace,page,move}:{workspace:WorkspaceSnapshot;page
     <h2>{msg("Связи сервисов")} · {page.project || msg("Все проекты")}</h2>
     <p>{workspace.environment} · {workspace.localRules?".atlas/links.json":workspace.discovered===undefined?"atlas.workspace.yaml":msg("Без локальных правил")}</p>
     <div className="call-filters">
-      <SearchField input={input} label={msg("Поиск связи")} placeholder={msg("Метод, клиент или файл")} value={page.match??""}
+      <SearchField input={input} label={msg("Поиск связи")} placeholder={msg("Метод, файл, клиент или переменная")} value={page.match??""}
         change={match=>move({...page,at:undefined,match},!!page.match)}/>
       <Select label={msg("Проект")} value={page.project??""} onChange={e=>move({...page,project:e.target.value,status:undefined,at:undefined})}>
         <option value="">{msg("Все проекты")}</option>
@@ -175,6 +179,7 @@ export function CallList({workspace,page,move}:{workspace:WorkspaceSnapshot;page
         </optgroup>}
       </Select>
     </div>
+    {!term && page.status==="unresolved" && <ReviewGroups links={matches} select={match=>move({...page,at:undefined,match})}/>}
     <p role="status">{msg("Найдено")} · {matches.length} {msg("из")} {scope.length}</p>
     {matches.slice(0,max).map(link=><Button className="lib-row" key={link.id} onClick={()=>move({
       tab:"map",mode:"links",pick:link.id,project:page.project??link.source})}>

@@ -1,14 +1,14 @@
+import { testDirectory } from "./temp.mjs";
 import { readCatalog } from "./fixtures/offline.mjs";
 import assert from "node:assert/strict";
-import { cp, mkdir, mkdtemp, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { cp, mkdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import test from "node:test";
 import { detectRisks, GraphBuilder, scanProject } from "../dist/index.js";
 import { smallCases } from "./fixtures/analyzer-cases.mjs";
 
 async function scan(source) {
-  const projectPath = await mkdtemp(resolve(tmpdir(), "atlas-risk-"));
+  const projectPath = testDirectory("atlas-risk-");
   if (source) {
     await mkdir(resolve(projectPath, "src"));
     await writeFile(resolve(projectPath, "src/main.ts"), source);

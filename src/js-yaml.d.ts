@@ -1,4 +1,5 @@
 declare module "js-yaml" {
-  export function load(content: string): unknown;
+  export const JSON_SCHEMA: object;
+  export function load(content: string, options?:{schema:object}): unknown;
   export function loadAll(content: string): unknown[];
 }

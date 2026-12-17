@@ -1,5 +1,6 @@
+import { testDirectory } from "./temp.mjs";
 import assert from "node:assert/strict";
-import { mkdtemp, symlink, writeFile } from "node:fs/promises";
+import { symlink, writeFile } from "node:fs/promises";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
@@ -7,7 +8,7 @@ import test from "node:test";
 import { getBrowserLaunch, serveViewer } from "../dist/index.js";
 
 test("serves viewer files with security headers and rejects unsafe requests", async () => {
-  const root = await mkdtemp(resolve(tmpdir(), "atlas-server-"));
+  const root = testDirectory("atlas-server-");
   const outside = resolve(root, "../atlas-server-secret.txt");
   await writeFile(resolve(root, "index.html"), "<!doctype html><title>Atlas test</title>");
   await writeFile(resolve(root, "app.js"), "console.log('atlas');\n");

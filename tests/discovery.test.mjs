@@ -1,7 +1,7 @@
+import { testDirectory } from "./temp.mjs";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import test from "node:test";
 import { buildRequestIndex, discoverProjects, scanWorkspace } from "../dist/index.js";
@@ -13,7 +13,7 @@ function scan(cwd,...args) {
 }
 
 test("plain scan lists every independent root and requires a selection before indexing",async()=>{
-  const root=await mkdtemp(resolve(tmpdir(),"atlas-many-"));
+  const root=testDirectory("atlas-many-");
   for(const folder of ["a","b","c","d","e","f","f/packages/internal","team/g","node_modules/dep",".hidden","private","_secrets","report","ignored"]) {
     await writeSources(resolve(root,folder),{"src/value.ts":"export const value=1;"});
   }
@@ -139,7 +139,7 @@ test("nested ignore rules keep generated test artifacts out of the snapshot with
 });
 
 test("selection accepts an aliased workspace root and rejects redirected project folders",async()=>{
-  const temp=await mkdtemp(resolve(tmpdir(),"atlas-selection-"));
+  const temp=testDirectory("atlas-selection-");
   const directory=resolve(temp,"alias");
   const root=resolve(temp,"workspace");
   await writeSources(resolve(root,"inside"),{"src/app.ts":"export const app=1;"});
@@ -149,4 +149,62 @@ test("selection accepts an aliased workspace root and rejects redirected project
   assert.equal((await scanWorkspace(options)).graph.workspace.projects[0].id,"inside");
   await symlink(resolve(root,"inside"),resolve(root,"redirected"),"junction");
   await assert.rejects(scanWorkspace({...options,projects:[{...projects[0],path:"redirected"}]}),/became a symlink/);
+});
+
+test("default CLI scans only update .atlas without leaving files in home, temp or source directories",async()=>{
+  const base=testDirectory("atlas-isolated-");
+  const home=resolve(base,"home");
+  const tmp=resolve(base,"temp");
+  const cwd=resolve(base,"project");
+  await mkdir(home);
+  await mkdir(tmp);
+  await writeSources(cwd,{"src/main.ts":"export const answer = 1;"});
+  const env={...process.env,HOME:home,USERPROFILE:home,XDG_CACHE_HOME:home,TMPDIR:tmp,TEMP:tmp,TMP:tmp};
+  const contents=async ()=>(await readdir(base,{recursive:true})).map(f=>f.replaceAll("\\","/")).sort();
+  const before=await contents();
+  let files;
+  for (const flags of [[],[],["--no-cache"]]) {
+    const result=spawnSync(process.execPath,[resolve("dist/cli/index.js"),"scan",...flags],{cwd,env,encoding:"utf8",timeout:30000});
+    assert.equal(result.status,0,result.stderr);
+    const names=await contents();
+    assert.deepEqual(names.filter(name=>!/^project\/\.atlas(?:\/|$)/.test(name)),before);
+    assert.ok(names.includes("project/.atlas/viewer/index.html"));
+    assert.ok(!names.some(name=>name.includes(".atlas-stage-") || name.endsWith(".atlas-write.lock")));
+    if(files)assert.deepEqual(names,files);
+    files=names;
+  }
+});
+
+test("workspace rescans reuse compact member data and write only one report and viewer", async () => {
+  const root = testDirectory("atlas-storage-");
+  for (const folder of ["api", "worker"]) {
+    await writeSources(resolve(root, folder), { "src/main.ts": "export const sample = 1;" });
+  }
+  const projects = await discoverProjects(root);
+  const scan = () => scanWorkspace({directory: root, projects, discovered: projects.length});
+  const {outputPath, graph} = await scan();
+  const members = resolve(outputPath, "members");
+  const folders = await readdir(members);
+  assert.equal(folders.length, 2);
+  const manifest = async () => (await readdir(outputPath, { recursive: true })).sort();
+  const first = await manifest();
+  for (const name of folders) {
+    const member = resolve(members, name);
+    assert.deepEqual((await readdir(member)).sort(), ["cache", "graph.json", "metadata.json", "risks.json"]);
+    const data = JSON.parse(await readFile(resolve(member, "graph.json"), "utf8"));
+    assert.ok(data.nodes.some(n => n.file === "src/main.ts"));
+  }
+  const warm = await scan();
+  assert.equal(warm.metadata.cacheHit, true);
+  assert.equal(warm.graph.workspace.revision, graph.workspace.revision);
+  assert.deepEqual(await manifest(), first);
+  const viewer = resolve(outputPath, "viewer");
+  await writeFile(resolve(viewer, "theme.local.css"), "custom");
+  await writeFile(resolve(root, "worker/src/new.ts"), "export const added = 1;");
+  const next = await scan();
+  assert.ok(next.graph.nodes.some(n => n.file === "worker/src/new.ts"));
+  assert.equal(await readFile(resolve(viewer, "theme.local.css"), "utf8"), "custom");
+  assert.deepEqual(await manifest(), first);
+  assert.equal(JSON.parse(await readFile(resolve(viewer,"graph.json"),"utf8")).workspace.revision, next.graph.workspace.revision);
+  assert.ok((await readFile(resolve(outputPath,"report.md"), "utf8")).includes(next.graph.workspace.revision));
 });

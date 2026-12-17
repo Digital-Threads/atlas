@@ -1,13 +1,43 @@
+import { testDirectory } from "./temp.mjs";
 import assert from "node:assert/strict";
-import { cp, mkdir, mkdtemp, readFile, readdir, rename, unlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { cp, link, mkdir, readFile, readdir, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import test from "node:test";
 import { scanProject,loadGraph } from "../dist/index.js";
 import { writeSources } from "./fixtures/scan-source.mjs";
 
+test("the viewer shares graph storage and replacing a snapshot leaves the old data intact",async()=>{
+  const root=testDirectory("atlas-graph-");
+  await writeSources(root,{"src/main.ts":"export const answer = 1;"});
+  const graph=resolve(root,".atlas/graph.json");
+  const viewer=resolve(root,".atlas/viewer/graph.json");
+  const saved=resolve(root,".atlas/retained.json");
+  const scan=()=>scanProject({projectPath:root});
+  await scan();
+  const first=await readFile(graph,"utf8");
+  assert.equal(await readFile(viewer,"utf8"),first);
+  try {
+    await link(graph,saved);
+  } catch (error) {
+    if (["EPERM","EACCES","ENOTSUP","EOPNOTSUPP","ENOSYS","EXDEV","EMLINK","EINVAL"].includes(error.code)) return;
+    throw error;
+  }
+  const id=async path=>(await stat(path,{bigint:true})).ino;
+  assert.equal(await id(viewer),await id(graph));
+  await unlink(viewer);
+  assert.equal(await readFile(graph,"utf8"),first);
+  assert.equal((await scan()).metadata.cacheHit,true);
+  assert.equal(await id(viewer),await id(graph));
+  await writeFile(resolve(root,"src/extra.ts"),"export const added = 1;");
+  await scan();
+  assert.equal(await id(viewer),await id(graph));
+  assert.notEqual(await id(saved),await id(graph));
+  assert.equal(await readFile(saved,"utf8"),first);
+  assert.ok(JSON.parse(await readFile(viewer,"utf8")).nodes.some(n=>n.file==="src/extra.ts"));
+});
+
 test("parallel scans, interrupted export, missing files, project moves and old snapshots preserve user data",async()=>{
-  const dir=await mkdtemp(resolve(tmpdir(),"atlas-publish-"));
+  const dir=testDirectory("atlas-publish-");
   const projectPath=resolve(dir,"before");
   await writeSources(projectPath,{"src/main.ts":"export const text = 1;"});
   const outputPath="private-view";

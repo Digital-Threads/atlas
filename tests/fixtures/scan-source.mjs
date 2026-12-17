@@ -1,5 +1,5 @@
-import { mkdtemp, writeFile, mkdir } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { testDirectory } from "../temp.mjs";
+import { writeFile, mkdir } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { scanProject } from "../../dist/index.js";
 
@@ -13,7 +13,7 @@ export async function writeSources(root, files) {
 }
 
 export async function scanSource(files) {
-  const projectPath = await mkdtemp(resolve(tmpdir(), "atlas-sources-"));
+  const projectPath = testDirectory("atlas-sources-");
   await writeSources(projectPath, files);
   return scanProject({ projectPath });
 }
