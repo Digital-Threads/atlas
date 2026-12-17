@@ -1,12 +1,11 @@
+import { testDirectory } from "./temp.mjs";
 import assert from "node:assert/strict";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import test from "node:test";
 import { createNestRuntimeInterceptor, mergeRuntimeEvidence, readRuntimeEvents, RuntimeTracer } from "../dist/index.js";
 
 test("records local NestJS observations and merges them idempotently with static evidence", async () => {
-  const root = await mkdtemp(resolve(tmpdir(), "atlas-runtime-"));
+  const root = testDirectory("atlas-runtime-");
   const output = resolve(root, "runtime.jsonl");
   const tracer = new RuntimeTracer({ outputPath: output, flushIntervalMs: 60_000 });
   const interceptor = createNestRuntimeInterceptor(tracer);

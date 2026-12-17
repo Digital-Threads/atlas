@@ -1,7 +1,7 @@
+import { testDirectory } from "./temp.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { cp, mkdtemp, readFile, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { cp, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import test from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -28,7 +28,7 @@ async function withSummary(args,check){
 }
 
 test("R06 · the report, JSON, MCP and viewer enumerate identical typed IDs before and after a rescan",async()=>{
-  const root=await mkdtemp(resolve(tmpdir(),"atlas-inventory-"));
+  const root=testDirectory("atlas-inventory-");
   await cp("tests/fixtures/nest-app",root,{recursive:true,filter:p=>!p.endsWith(".atlas")});
   const args=["--path",root];
   for(const extra of [0,1]){

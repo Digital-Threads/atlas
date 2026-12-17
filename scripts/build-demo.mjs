@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { copyFile, lstat, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { copyFile, lstat, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { testDirectory } from "../tests/temp.mjs";
 import { dirname, resolve } from "node:path";
 import { buildRequestIndex, requestFlow, scanProject } from "../dist/index.js";
 
@@ -8,7 +8,7 @@ import { buildRequestIndex, requestFlow, scanProject } from "../dist/index.js";
 // files dropped into the sample, .env files, installed packages or caches.
 const fixture = resolve("tests/fixtures/nest-app");
 const destination = resolve("public/demo");
-const root = await mkdtemp(resolve(tmpdir(),"atlas-site-"));
+const root = testDirectory("atlas-site-");
 try {
   const inputs = JSON.parse(await readFile("scripts/demo-inputs.json","utf8"));
   for (const path of inputs) {

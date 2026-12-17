@@ -1,8 +1,8 @@
+import { testDirectory } from "./temp.mjs";
 import { checkReturn } from "./check-return.mjs";
 import { checkFiles } from "./check-files.mjs";
 import assert from "node:assert/strict";
-import { mkdtemp, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { queryInventory, scanProject } from "../dist/index.js";
@@ -181,7 +181,7 @@ async function checkRecovery(browser,viewer) {
 async function checkCoverage(browser,out) {
   const page=await browser.newPage({locale:"ru-RU",offline:true,viewport:{width:1280,height:720}});
   page.setDefaultTimeout(5000);
-  const root=await mkdtemp(resolve(tmpdir(),"atlas-overview-"));
+  const root=testDirectory("atlas-overview-");
   try {
     const empty=await scanProject({projectPath:root});
     await page.goto(location(empty.outputPath));

@@ -15,7 +15,7 @@ import { GraphBuilder } from "./core/graph.js";
 import type { ArchitectureGraph, ArchitectureRisk, GrpcConstant, ScanMetadata, ScanOptions, ScanResult, ScannedFile } from "./core/types.js";
 import { detectStacks, NEST_CONFIDENCE_THRESHOLD } from "./detector/stack-detector.js";
 import { generateReport } from "./output/report.js";
-import { getViewerFingerprint, hasViewerFiles, writeOutputs } from "./output/writer.js";
+import { getViewerFingerprint, hasViewerFiles, writeMemberCache, writeOutputs } from "./output/writer.js";
 import { publish, withWriter } from "./output/publish.js";
 import { detectRisks } from "./risks/risk-detector.js";
 import { fingerprintFiles, scanFiles } from "./scanner/file-scanner.js";
@@ -42,7 +42,7 @@ export { checkWorkspace, type WorkspaceCheck } from "./workspace/check.js";
 export { memberId, workspaceOutput, type WorkspaceOptions } from "./workspace/scan.js";
 export { discoverProjects } from "./workspace/discover.js";
 export function scanWorkspace(options: WorkspaceOptions | SelectionOptions) {
-  return composeWorkspace(options, scanProject, ANALYSIS_CACHE_VERSION);
+  return composeWorkspace(options, member => scanToDisk(member, "member"), ANALYSIS_CACHE_VERSION);
 }
 export { enrichGraphDescriptions } from "./core/descriptions.js";
 export { GraphBuilder, GraphQuery } from "./core/graph.js";
@@ -57,15 +57,21 @@ export { createNestRuntimeInterceptor, RuntimeTracer } from "./runtime/tracer.js
 export type { RuntimeTracerOptions, RuntimeSpan } from "./runtime/tracer.js";
 export type { FileScanOptions, FileScanResult } from "./scanner/file-scanner.js";
 
-const ANALYSIS_CACHE_VERSION = 82;
+const ANALYSIS_CACHE_VERSION = 83;
 
 export async function scanProject(options: ScanOptions): Promise<ScanResult> {
-  if (!(await stat(options.projectPath)).isDirectory()) throw new Error("Expected a project directory");
-  const output = resolve(options.projectPath,options.outputPath ?? ".atlas");
-  return withWriter(output,()=>scanMember(options));
+  return scanToDisk(options, "project");
 }
 
-async function scanMember(options: ScanOptions & {grpcConstants?:GrpcConstant[]}): Promise<ScanResult> {
+type ProjectInput = ScanOptions & {grpcConstants?: GrpcConstant[]};
+
+async function scanToDisk(options: ProjectInput, target: "project" | "member"): Promise<ScanResult> {
+  if (!(await stat(options.projectPath)).isDirectory()) throw new Error("Expected a project directory");
+  const output = resolve(options.projectPath,options.outputPath ?? ".atlas");
+  return withWriter(output,()=>scanMember(options, target));
+}
+
+async function scanMember(options: ProjectInput, target: "project" | "member"): Promise<ScanResult> {
   const started = Date.now();
   const scanStartedAt = new Date(started).toISOString();
   const projectRoot = resolve(options.projectPath);
@@ -105,7 +111,7 @@ async function scanMember(options: ScanOptions & {grpcConstants?:GrpcConstant[]}
     }
   }
   const inputFingerprint = fingerprintFiles(fileScan.files, options.ignore, options.grpcConstants);
-  const viewerFingerprint = await getViewerFingerprint();
+  const viewerFingerprint = target === "project" ? await getViewerFingerprint() : undefined;
   options.onProgress?.({
     stage: "scan_files",
     message: `${fileScan.files.length} files found (${fileScan.hashed} hashed, ${fileScan.reused} unchanged)`,
@@ -130,7 +136,7 @@ async function scanMember(options: ScanOptions & {grpcConstants?:GrpcConstant[]}
         viewerFingerprint,
       };
       options.onProgress?.({ stage: "parse_architecture", message: "No source changes. Reusing the cached architecture graph." });
-      if (cached.metadata.viewerFingerprint !== viewerFingerprint || !await hasViewerFiles(outputPath)) {
+      if (target === "project" && (cached.metadata.viewerFingerprint !== viewerFingerprint || !await hasViewerFiles(outputPath))) {
         options.onProgress?.({ stage: "write_outputs", message: "Refreshing viewer assets..." });
         await writeOutputs(outputPath, cached.graph, metadata, cached.risks);
       } else {
@@ -244,8 +250,13 @@ async function scanMember(options: ScanOptions & {grpcConstants?:GrpcConstant[]}
     viewerFingerprint,
     detectedStacks,
   };
-  options.onProgress?.({ stage: "write_outputs", message: "Writing graph, report, and viewer..." });
-  await writeOutputs(outputPath, graph, metadata, risks);
+  if (target === "member") {
+    options.onProgress?.({ stage: "write_outputs", message: "Saving project analysis for the workspace..." });
+    await writeMemberCache(outputPath, graph, metadata, risks);
+  } else {
+    options.onProgress?.({ stage: "write_outputs", message: "Writing graph, report, and viewer..." });
+    await writeOutputs(outputPath, graph, metadata, risks);
+  }
   return { graph, metadata, risks, outputPath };
 }
 

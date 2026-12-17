@@ -1,8 +1,8 @@
+import { testDirectory } from "./temp.mjs";
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {mkdtemp,writeFile,symlink,mkdir,readFile} from "node:fs/promises";
+import {writeFile,symlink,mkdir,readFile} from "node:fs/promises";
 import {resolve} from "node:path";
-import {tmpdir} from "node:os";
 import {requestAdvice,requestFlow,buildRequestIndex,clientCallers} from "../dist/index.js";
 import {writeSources,scanSource} from "./fixtures/scan-source.mjs";
 
@@ -72,7 +72,7 @@ test("Go paths preserve groups and direct calls, skip tests, comments, dynamic p
 });
 
 test("ts-rest client bindings use the selected checkout via an exact development link and preserve conflicting versions",async()=>{
-  const temp=await mkdtemp(resolve(tmpdir(),"atlas-linked-contract-"));
+  const temp=testDirectory("atlas-linked-contract-");
   const root=resolve(temp,"alias");
   const physical=resolve(temp,"workspace");
   await mkdir(physical);
@@ -362,10 +362,10 @@ test("Nest async client options must agree with the local gRPC package before in
   const file=resolve(root,"app/apps/web/src/main.ts");
   const initial=await readFile(file,"utf8");
   const body='{transport:Wire.GRPC,options:{package:"books.v1",url:process.env.BOOKS_URL}}';
-  const run=async (factory,wrap=false)=>{
+  const run=async (factory,wrap=false,prelude="")=>{
     const clients='[{name:"books.v1",'+factory+'}]';
     const reg="Rpc.registerAsync("+(wrap?"{clients:"+clients+"}":clients)+")";
-    await writeFile(file,'import {ClientsModule as Rpc, Transport as Wire} from "@nestjs/microservices";\n'+
+    await writeFile(file,'import {ClientsModule as Rpc, Transport as Wire} from "@nestjs/microservices";\n'+prelude+
       'const PKG="books.v1";const defaults='+body+';const opts=defaults.options;\n'+
       initial.replace('@Module({controllers:',"@Module({imports:["+reg+"],controllers:"));
     const {graph}=await discover(root);
@@ -400,4 +400,31 @@ test("Nest async client options must agree with the local gRPC package before in
   const configured=await run('useFactory:(cfg)=>('+body.replace("process.env.BOOKS_URL",'cfg.get("BOOKS_HOST")')+')');
   assert.equal(configured.handler,ok.handler);
   assert.deepEqual(configured.grpcClients[0].variables,["BOOKS_HOST"]);
+
+  await writeFile(resolve(root,"app/apps/web/src/client.ts"),
+    'import {Transport as Wire} from "@nestjs/microservices";\n'+
+    'export async function make(cfg){return '+body.replace("process.env.BOOKS_URL",'cfg.getOrThrow("BOOKS_URL")')+'}\n'+
+    'export class OptionsFactory {createClientOptions(){return '+body+'}}');
+  const imports='import {make as makeOptions,OptionsFactory as Options} from "./client";\n';
+  for(const factory of ["useFactory:makeOptions","useClass:Options"]){
+    const link=await run(factory,true,imports);
+    assert.equal(link.handler,ok.handler,factory);
+    assert.deepEqual(link.grpcClients[0].variables,["BOOKS_URL"]);
+    assert.match(link.grpcClients[0].file,/client\.ts$/);
+  }
+  const conflict=await run("useClass:Other",true,
+    'class Other {createClientOptions(){return '+body.replace("books.v1","other.v1")+'}}');
+  assert.equal(conflict.reason,"client_registration_conflict");
+  for(const [factory,prelude] of [
+    ["useExisting:Options",imports],
+    ["useFactory:makeOptions,useClass:Options",imports],
+    ["useClass:Options",imports.replace("import {","import type {")],
+    ["useFactory:makeOptions",imports.replace("import {","import type {")],
+    ["useClass:Options",'class Options {createClientOptions(){if (flag) return other;return '+body+'}}'],
+    ["useFactory:makeOptions",'function* makeOptions(){return '+body+'}'],
+  ]){
+    const link=await run(factory,true,prelude);
+    assert.equal(link.reason,"client_registration_unverified",factory);
+    assert.equal(link.handler,undefined);
+  }
 });

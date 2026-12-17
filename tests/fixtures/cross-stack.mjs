@@ -1,6 +1,6 @@
-import {mkdtemp,writeFile} from "node:fs/promises";
+import { testDirectory } from "../temp.mjs";
+import {writeFile} from "node:fs/promises";
 import {resolve} from "node:path";
-import {tmpdir} from "node:os";
 import {scanWorkspace,discoverProjects} from "../../dist/index.js";
 import {writeSources} from "./scan-source.mjs";
 
@@ -23,7 +23,7 @@ const receiver=`
     app.connectMicroservice({transport:Transport.GRPC,options:{package:["books.v1"]}});
   }`;
 async function cross(){
-  const root=await mkdtemp(resolve(tmpdir(),"atlas-discovery-grpc-"));
+  const root=testDirectory("atlas-discovery-grpc-");
   await writeSources(resolve(root,"contracts"),{"package.json":pkg,"proto/books.proto":proto});
   await writeSources(resolve(root,"app"),{
     "package.json":api,"node_modules/@demo/contracts/package.json":pkg,

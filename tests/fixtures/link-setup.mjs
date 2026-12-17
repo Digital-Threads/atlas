@@ -1,11 +1,10 @@
-import {mkdtemp} from "node:fs/promises";
-import {tmpdir} from "node:os";
+import { testDirectory } from "../temp.mjs";
 import {resolve} from "node:path";
 import {discoverProjects,scanWorkspace} from "../../dist/index.js";
 import {writeSources} from "./scan-source.mjs";
 
 export async function linkSetup() {
-  const root=await mkdtemp(resolve(tmpdir(),"atlas-bindings-"));
+  const root=testDirectory("atlas-bindings-");
   await writeSources(resolve(root,"orders"),{
     "src/main.ts":`import { Controller, Post, Module } from "@nestjs/common";
 @Controller("hooks") class OrderController { @Post("ready") done(){} }

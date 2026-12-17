@@ -1,8 +1,8 @@
+import { testDirectory } from "./temp.mjs";
 import { readCatalog } from "./fixtures/offline.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { cp, mkdtemp, readFile, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { cp, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import test from "node:test";
 import { buildRequestIndex, GraphQuery, mergeRuntimeEvidence, requestFlow, scanProject, scanWorkspace } from "../dist/index.js";
@@ -19,7 +19,7 @@ test("R01–R12 · audit expectations reference source files, agree with exports
       await readFile(resolve("tests/fixtures",id==="R11"?"request-branches":"nest-app",file),"utf8");
     for(const [line,fragment] of examples) assert.ok(text.split(/\r?\n/)[line-1].includes(fragment),id+" "+file+":"+line);
   }
-  const root=await mkdtemp(resolve(tmpdir(),"atlas-oracle-"));
+  const root=testDirectory("atlas-oracle-");
   await cp("tests/fixtures/nest-app",root,{recursive:true,filter:p=>!p.endsWith(".atlas")});
   const {graph,risks,outputPath}=await scanProject({projectPath:root});
   const data=await readCatalog(outputPath);

@@ -1,9 +1,9 @@
-import { cp, mkdtemp, writeFile, mkdir } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { testDirectory } from "../temp.mjs";
+import { cp, writeFile, mkdir } from "node:fs/promises";
 import { resolve } from "node:path";
 
 export async function infrastructureDemo(dir) {
-  const root = dir ?? await mkdtemp(resolve(tmpdir(),"atlas-infra-"));
+  const root = dir ?? testDirectory("atlas-infra-");
   await cp("tests/fixtures/nest-app",root,{recursive:true,filter:p=>!p.endsWith(".atlas")});
   await writeFile(resolve(root,"src/stock.service.ts"),`import { Injectable } from "@nestjs/common";
 import { Cron, Timeout } from "@nestjs/schedule";

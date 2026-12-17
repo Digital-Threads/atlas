@@ -732,7 +732,10 @@ These checks require a build newer than npm 0.5.2. Rerun the scan with
 that build to update an existing report.
 
 - Atlas checks named NestJS clients declared with `ClientsModule.register`
-  or `registerAsync`. It can inspect a factory returning one options object.
+  or `registerAsync`. It can inspect inline factories, named functions and
+  `useClass` providers with a simple `createClientOptions()` method in
+  scanned source. The factory must return one options object. Branches
+  that choose a package at runtime and `useExisting` need manual review.
   A conflicting package or an unresolved factory blocks an automatic match
   for that registration. For shared clients, each sending application must
   register the package once with matching address keys and a supported URL
@@ -897,6 +900,9 @@ Serves the generated viewer on localhost. No files are sent to an external serve
 ```bash
 atlas serve [--path <project>] [--output <directory>] [--port 4317] [--open]
 ```
+
+On builds after 0.5.2, use `atlas serve --port 0 --open` to let the operating
+system choose a free port. Atlas prints the selected URL in the terminal.
 
 ### `atlas report`
 
@@ -1094,6 +1100,16 @@ names are confidential.
 
 ## Generated files
 
+Run the scan again with the same output path to update the current report.
+Each distinct `--output` directory keeps its own snapshot until you remove it.
+Keep any local rules, runtime observations and theme changes you need before
+removing an old snapshot. Atlas does not delete your other output directories.
+
+For a workspace, open the top-level viewer in the workspace output directory.
+Builds after 0.5.2 store incremental data in `members/` without generating a
+second viewer and report for every project. Old copies from previous versions
+may still be present. Only the combined viewer is kept up to date.
+
 ```text
 .atlas/
   cache/
@@ -1230,6 +1246,18 @@ npm test
 npm run test:performance
 npm run lint
 npm run typecheck
+```
+
+The test suite removes temporary projects and installations when their
+process exits. After a hard kill, a later run from the same checkout
+can reclaim marked directories once the owner process is gone. Build and
+browser artifacts in `outputs/` use fixed paths and remain available for review.
+Use `testDirectory()` from `tests/temp.mjs` for new fixtures. For a one-off
+CLI check, the following command keeps the report only for the duration
+of the command (Bash).
+
+```bash
+node tests/with-test-dir.mjs bash -c 'node dist/cli/index.js scan --path tests/fixtures/nest-app --output "$ATLAS_TEST_DIR/report"'
 ```
 
 The tests scan a representative NestJS fixture, validate route-to-database,

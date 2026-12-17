@@ -1,7 +1,7 @@
+import { testDirectory } from "./temp.mjs";
 import { readCatalog } from "./fixtures/offline.mjs";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { performance } from "node:perf_hooks";
 import test from "node:test";
@@ -10,7 +10,7 @@ import { writeSources } from "./fixtures/scan-source.mjs";
 import { GraphQuery, indexCatalog, scanProject } from "../dist/index.js";
 
 test("scans the documented upper-bound NestJS fixture in under 30 seconds", async () => {
-  const project = await mkdtemp(resolve(tmpdir(), "atlas-scale-"));
+  const project = testDirectory("atlas-scale-");
   await writeSources(project, scaleSources());
 
   const started = performance.now();
@@ -34,7 +34,7 @@ test("scans the documented upper-bound NestJS fixture in under 30 seconds", asyn
 });
 
 test("reuses unchanged analysis and invalidates it when source files change", async () => {
-  const project = await mkdtemp(resolve(tmpdir(), "atlas-incremental-"));
+  const project = testDirectory("atlas-incremental-");
   const src = resolve(project, "src");
   await mkdir(src, { recursive: true });
   await writeFile(resolve(project, "package.json"), JSON.stringify({ name: "atlas-incremental" }));

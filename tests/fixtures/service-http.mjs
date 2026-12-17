@@ -1,10 +1,10 @@
-import {mkdtemp,writeFile} from "node:fs/promises";
-import {tmpdir} from "node:os";
+import { testDirectory } from "../temp.mjs";
+import {writeFile} from "node:fs/promises";
 import {resolve} from "node:path";
 import {writeSources} from "./scan-source.mjs";
 
 export async function serviceHttp(){
-  const root=await mkdtemp(resolve(tmpdir(),"atlas-service-http-"));
+  const root=testDirectory("atlas-service-http-");
   const workspace=resolve(root,"atlas.workspace.yaml");
   const manifest={version:1,id:"tools",environment:"local",
     projects:["sender","backend","content"].map(id=>({id,path:id})),

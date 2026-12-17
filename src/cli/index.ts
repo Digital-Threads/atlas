@@ -216,18 +216,19 @@ program.command("serve")
   .option("--workspace <file>", "explicit workspace manifest")
   .option("-p, --path <path>", "project root", ".")
   .option("-o, --output <path>", "Atlas output directory relative to the project", ".atlas")
-  .option("--port <port>", "local port", "4317")
+  .option("--port <port>", "local port (0 selects an available port)", "4317")
   .option("--open", "open the viewer in a browser", false)
   .action(async ({ path, output, port, open, system, workspace }) => {
-    const numericPort = Number.parseInt(port, 10);
-    if (!Number.isInteger(numericPort) || numericPort < 1 || numericPort > 65535) throw new Error(`Invalid port: ${port}`);
+    const numericPort = Number(port);
+    if (!/^\d+$/.test(port) || numericPort > 65535) throw new Error(`Invalid port: ${port}`);
     const { serveViewer } = await import("../server/viewer-server.js");
     const entry=system || workspace ? "system.html" : "index.html";
     await checkViewerEntry(resolve(path,output,"viewer",entry));
-    await serveViewer(resolve(path, output, "viewer"), numericPort, entry);
+    const server = await serveViewer(resolve(path, output, "viewer"), numericPort, entry);
     if (open) {
       const { openBrowser } = await import("../server/open-browser.js");
-      const url = `http://localhost:${numericPort}`;
+      const address = server.address();
+      const url = `http://localhost:${address && typeof address === "object" ? address.port : numericPort}`;
       try {
         await openBrowser(url);
       } catch {

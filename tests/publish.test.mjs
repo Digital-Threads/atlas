@@ -1,13 +1,13 @@
+import { testDirectory } from "./temp.mjs";
 import assert from "node:assert/strict";
-import { cp, mkdir, mkdtemp, readFile, readdir, rename, unlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { cp, mkdir, readFile, readdir, rename, unlink, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import test from "node:test";
 import { scanProject,loadGraph } from "../dist/index.js";
 import { writeSources } from "./fixtures/scan-source.mjs";
 
 test("parallel scans, interrupted export, missing files, project moves and old snapshots preserve user data",async()=>{
-  const dir=await mkdtemp(resolve(tmpdir(),"atlas-publish-"));
+  const dir=testDirectory("atlas-publish-");
   const projectPath=resolve(dir,"before");
   await writeSources(projectPath,{"src/main.ts":"export const text = 1;"});
   const outputPath="private-view";

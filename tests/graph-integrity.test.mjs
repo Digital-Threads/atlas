@@ -1,6 +1,6 @@
+import { testDirectory } from "./temp.mjs";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import test from "node:test";
 import { GraphBuilder, mergeRuntimeEvidence, scanProject } from "../dist/index.js";
@@ -52,7 +52,7 @@ test("parallel foreign keys and repeated source sites survive runtime enrichment
 });
 
 test("imports stay connected when a package resolves to installed types outside the snapshot", async () => {
-  const projectPath = await mkdtemp(resolve(tmpdir(), "atlas-imports-"));
+  const projectPath = testDirectory("atlas-imports-");
   async function make(files) {
     for (const [file, text] of Object.entries(files)) {
       const path = resolve(projectPath, file);

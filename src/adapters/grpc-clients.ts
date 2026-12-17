@@ -58,10 +58,10 @@ function variableNames(url:Node,factory?:Node) {
     const key=environmentKey(n);
     if(key)names.add(key);
   }
-  if((Node.isArrowFunction(factory) || Node.isFunctionExpression(factory)) && Node.isCallExpression(url)){
+  if((Node.isArrowFunction(factory) || Node.isFunctionExpression(factory) || Node.isFunctionDeclaration(factory)) && Node.isCallExpression(url)){
     const getter=url.getExpression();
     const key=url.getArguments()[0];
-    if(Node.isPropertyAccessExpression(getter) && getter.getName()==="get" && Node.isStringLiteral(key) &&
+    if(Node.isPropertyAccessExpression(getter) && ["get","getOrThrow"].includes(getter.getName()) && Node.isStringLiteral(key) &&
        /^[A-Z_][A-Z_0-9]*$/.test(key.getLiteralText()) && factory.getParameters().some(p=>
          p.getSymbol() && p.getSymbol()===getter.getExpression().getSymbol()))names.add(key.getLiteralText());
   }
@@ -130,10 +130,42 @@ function customRegistration(call:CallExpression,files:Map<SourceFile,string>):Om
     variables,file,startLine:url.getStartLineNumber()}];
 }
 
-// Only inspect a single returned object. A conditional, injected options
-// provider or unknown transport must not fall back to a token-only match.
+// Resolve declarations by identity, only in files already selected for analysis.
+function localDeclaration(ref:Node|undefined,files:Map<SourceFile,string>) {
+  if(!Node.isIdentifier(ref))return;
+  const symbol=ref.getSymbol();
+  const declarations=symbol?.getDeclarations();
+  if(!declarations || declarations.length!==1)return;
+  const spec=declarations[0];
+  if(Node.isImportSpecifier(spec) && (spec.isTypeOnly() || spec.getImportDeclaration().isTypeOnly()))return;
+  if(Node.isImportClause(spec) && spec.isTypeOnly())return;
+  const resolved=symbol?.getAliasedSymbol()?.getDeclarations() ?? declarations;
+  if(resolved.length===1 && files.has(resolved[0].getSourceFile()))return resolved[0];
+}
+
+function clientFactory(config:Node|undefined,files:Map<SourceFile,string>) {
+  const ref=field(config,"useFactory");
+  const klass=field(config,"useClass");
+  // An existing injection token can be rebound to another implementation.
+  if(field(config,"useExisting") || (ref && klass))return;
+  if(ref) {
+    const declaration=localDeclaration(ref,files);
+    if(Node.isFunctionDeclaration(declaration))return declaration;
+    if(Node.isIdentifier(ref) && !Node.isVariableDeclaration(declaration))return;
+    return staticValue(ref,files);
+  }
+  const owner=localDeclaration(klass,files);
+  if(!Node.isClassDeclaration(owner) || owner.getExtends() || owner.isAbstract())return;
+  const candidates=owner.getInstanceMethods().filter(method=>method.getName()==="createClientOptions");
+  const method=candidates[0];
+  if(candidates.length===1 && !method.getDecorators().length && !method.getParameters().length)return method;
+}
+
+// A conditional return or unknown transport must not fall back to a token-only match.
 function factoryResult(factory:Node|undefined) {
-  if(!Node.isArrowFunction(factory) && !Node.isFunctionExpression(factory))return;
+  if(!Node.isArrowFunction(factory) && !Node.isFunctionExpression(factory) &&
+     !Node.isFunctionDeclaration(factory) && !Node.isMethodDeclaration(factory))return;
+  if(!Node.isArrowFunction(factory) && factory.isGenerator())return;
   const body=factory.getBody();
   if(!Node.isBlock(body))return body;
   const statements=body.getStatements();
@@ -165,7 +197,7 @@ export function grpcClientRegistrations(element:Node,files:Map<SourceFile,string
     const config=staticValue(item,files);
     const names=strings(field(config,"name"),files);
     if(names.length!==1 || !/^[\w.-]+$/.test(names[0]))return [];
-    const factory=asyncClient ? staticValue(field(config,"useFactory"),files) : undefined;
+    const factory=asyncClient ? clientFactory(config,files) : undefined;
     const provider=asyncClient ? factoryResult(factory) : config;
     const registration=staticValue(staticInput(provider,factory),files);
     const grpc=nestMember(field(registration,"transport"),"Transport","GRPC");

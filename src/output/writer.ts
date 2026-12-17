@@ -11,6 +11,18 @@ import { buildRequestIndex, requestFlow } from "../core/request-flow.js";
 import { buildCatalog } from "../core/impact.js";
 import { generateReport } from "./report.js";
 
+// The combined workspace owns the report and viewer. Member directories
+// need only the three inputs consumed by loadCachedAnalysis on the next scan.
+export async function writeMemberCache(
+  outputPath: string, graph: ArchitectureGraph, metadata: ScanMetadata, risks: ArchitectureRisk[],
+) {
+  await publish(outputPath, async stage => {
+    await writeFile(resolve(stage, "graph.json"), JSON.stringify(graph));
+    await writeFile(resolve(stage, "risks.json"), JSON.stringify(risks));
+    await writeFile(resolve(stage, "metadata.json"), JSON.stringify(metadata));
+  });
+}
+
 export async function writeOutputs(
   outputPath: string,
   graph: ArchitectureGraph,

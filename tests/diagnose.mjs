@@ -1,13 +1,13 @@
+import { testDirectory } from "./temp.mjs";
 import { readCatalog, readFlow } from "./fixtures/offline.mjs";
 // Compare against the target behavior without making the current defects a CI requirement.
-import { cp, mkdir, mkdtemp, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { cp, mkdir, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { GraphBuilder, GraphQuery, buildRequestIndex, mergeRuntimeEvidence, requestFlow, scanProject } from "../dist/index.js";
 import { smallCases } from "./fixtures/analyzer-cases.mjs";
 
-const dir = await mkdtemp(resolve(tmpdir(), "atlas-diagnostic-"));
+const dir = testDirectory("atlas-diagnostic-");
 async function make(root, files) {
   for (const [name, text] of Object.entries(files)) {
     const path = resolve(root, name);

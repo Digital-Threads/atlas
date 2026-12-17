@@ -1,9 +1,9 @@
+import { testDirectory } from "./temp.mjs";
 // Caller supplies an already filtered, isolated project and an optional local
 // dependency tree. Never install dependencies, execute project code or print paths.
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { cp, mkdtemp, readFile, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { cp, readFile, symlink, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
@@ -32,7 +32,7 @@ if (mode === "worker") {
     evidence:digest([index.routes,index.methods]),original:index.routes.some(r=>r.label==="GET /c99/r9"),
     edited:index.routes.some(r=>r.label==="GET /c99/revised")}));
 } else {
-  const root=await mkdtemp(resolve(tmpdir(),"atlas-measure-"));
+  const root=testDirectory("atlas-measure-");
   function run(name,project,temperature) {
     const start=performance.now();
     const result=spawnSync(process.execPath,["--max-old-space-size=6500",fileURLToPath(import.meta.url),"worker",project,temperature],{encoding:"utf8"});

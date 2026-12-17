@@ -1,13 +1,14 @@
+import { testDirectory } from "./temp.mjs";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, readdir, realpath, symlink, writeFile } from "node:fs/promises";
+import { mkdir, readdir, realpath, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import test from "node:test";
 import { checkWorkspace } from "../dist/index.js";
 
 async function fixture() {
-  const dir = await mkdtemp(resolve(tmpdir(), "atlas workspace "));
+  const dir = testDirectory("atlas workspace ");
   const manifest = resolve(dir, "config/workspace.yaml");
   for (const name of ["edge", "copy", "config"]) await mkdir(resolve(dir, name));
   for (const name of ["edge", "copy"]) await writeFile(resolve(dir, name, "package.json"),

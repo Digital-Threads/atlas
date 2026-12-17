@@ -1,16 +1,16 @@
+import { testDirectory } from "./temp.mjs";
 // Exercise the exact data consumed by the shipped UI. Browser interaction,
 // sizing, search and navigation are covered by tests/catalog-browser.mjs.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cp, mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { cp, readFile, readdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import test from "node:test";
 import { scanProject, indexCatalog, requestFlow, fileContext, indexDatabase, getImpact,
   indexInfrastructure, qualityFindings } from "../dist/index.js";
 import { readCatalog, readFlow, readMethods } from "./fixtures/offline.mjs";
 
-const root=await mkdtemp(resolve(tmpdir(),"atlas-interactions-"));
+const root=testDirectory("atlas-interactions-");
 await cp("tests/fixtures/nest-app",root,{recursive:true,filter:p=>!p.endsWith(".atlas")});
 const {graph,outputPath,risks}=await scanProject({projectPath:root});
 const folder=resolve(outputPath,"viewer");
@@ -73,7 +73,7 @@ test("modules, ports, asynchronous work, linked tables and delivery stay navigab
 });
 
 test("older viewer gives actionable CLI feedback and a warm scan refreshes it without replacing user files",async()=>{
-  const dir=await mkdtemp(resolve(tmpdir(),"atlas-upgrade-"));
+  const dir=testDirectory("atlas-upgrade-");
   await scanProject({projectPath:dir});
   const viewer=resolve(dir,".atlas/viewer");
   const html=resolve(viewer,"index.html");

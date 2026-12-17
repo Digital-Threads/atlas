@@ -1,10 +1,10 @@
+import { testDirectory } from "./temp.mjs";
 import { checkBranchView } from "./check-branch-view.mjs";
 import { scanSource } from "./fixtures/scan-source.mjs";
 import { checkBranches } from "./check-branches.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { cp, mkdir, mkdtemp, readFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { cp, mkdir, readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { chromium } from "playwright";
@@ -12,7 +12,7 @@ import { serveViewer } from "../dist/index.js";
 import { checkAppearance } from "./check-appearance.mjs";
 import { checkScope } from "./check-scope.mjs";
 
-const root = await mkdtemp(resolve(tmpdir(), "atlas browser "));
+const root = testDirectory("atlas browser ");
 const out = resolve("outputs/browser");
 await mkdir(out, { recursive: true });
 await cp("tests/fixtures/nest-app", root, { recursive: true, filter: p => !p.endsWith(".atlas") });
